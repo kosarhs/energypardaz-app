@@ -1,0 +1,10 @@
+{
+  "name": "Electricity Platform",
+  "short_name": "ElectricityPlatform",
+  "description": "Electricity retail platform for industrial customers",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1d4ed8",
+  "icons": []
+}

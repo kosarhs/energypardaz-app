@@ -1,0 +1,25 @@
+# Environment files (never commit real secrets)
+.env
+.env.local
+*.env
+!.env.example
+
+# Backend (Python)
+backend/__pycache__/
+backend/**/__pycache__/
+backend/*.pyc
+backend/.venv/
+backend/venv/
+backend/.pytest_cache/
+
+# Frontend (Node / Next.js)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/npm-debug.log*
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
