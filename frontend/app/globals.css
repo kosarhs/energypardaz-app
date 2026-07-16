@@ -1,3 +1,13 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * Tahoma and Segoe UI render Persian text reasonably well and are already
+ * available on most systems - no extra font file to download for now. A
+ * dedicated Persian webfont (e.g. Vazirmatn) can be added later as a
+ * visual-polish pass.
+ */
+body {
+  font-family: Tahoma, "Segoe UI", system-ui, -apple-system, sans-serif;
+}
