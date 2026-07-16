@@ -3,20 +3,60 @@ FastAPI application entry point.
 
 Real routers are added and included here one module at a time. So far:
 - `auth` (§7): SMS OTP + username/password login, tokens, password reset.
+- `users` (§7 "Profile"): view/edit your own profile.
+- `bills` (§7 "Bills"): save/edit/remove your own electricity subscriptions.
+- `purchase` (§7 "Purchase"): time-of-use price quotes, orders, stub pay.
+- `wallet` (§7 "Wallet"): balance, deposit/withdraw, mock gateway callback.
+- `invoices` (§7 "Invoices"): proforma invoices + on-demand PDF download.
+- `transactions` (§7 "Transactions"): filterable payment-gateway audit log.
+- `tickets` (§7 "Tickets"): support ticketing, threaded replies, admin routing.
+- `admin` (§7 "Admin"): user/department/ticket/transaction/pricing-config
+  management and wallet-withdrawal approval, restricted to admin roles.
 """
 
 import logging
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
+from app.modules.bills.router import router as bills_router
+from app.modules.invoices.router import router as invoices_router
+from app.modules.purchase.router import router as purchase_router
+from app.modules.tickets.router import router as tickets_router
+from app.modules.transactions.router import router as transactions_router
+from app.modules.users.router import router as users_router
+from app.modules.wallet.router import router as wallet_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 app = FastAPI(title=settings.APP_NAME)
 
+# Without this, a browser blocks every request from the frontend
+# (http://localhost:3000) to this API (http://localhost:8000) - they're
+# different addresses, and browsers refuse cross-address calls by default
+# unless the API explicitly allows it. Command-line tools like curl/
+# PowerShell don't enforce this rule, which is why backend-only testing
+# doesn't catch this, but a real browser does.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(bills_router)
+app.include_router(purchase_router)
+app.include_router(wallet_router)
+app.include_router(invoices_router)
+app.include_router(transactions_router)
+app.include_router(tickets_router)
+app.include_router(admin_router)
 
 
 @app.get("/health")

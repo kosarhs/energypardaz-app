@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     JWT_ACCESS_TTL_MIN: int = 15
     JWT_REFRESH_TTL_DAYS: int = 30
 
+    # Comma-separated list of frontend origins allowed to call this API
+    # from a browser (see main.py's CORSMiddleware). The Next.js dev server
+    # runs on http://localhost:3000 by default.
+    CORS_ORIGINS: str = "http://localhost:3000"
+
     # Integrations (Phase 1: exactly one provider each, per spec §2)
     SMS_PROVIDER: str = ""
     SMS_API_KEY: str = ""
@@ -39,6 +44,10 @@ class Settings(BaseSettings):
     PRICE_ENGINE_MODE: str = "config_driven"
     BILL_EXTRACTION_MODE: str = "mock"
     OPTIMIZER_MODE: str = "mock"
+
+    # Invoices (spec §8: "Proforma -> PDF with a unique tracking number and
+    # validity date")
+    PROFORMA_VALIDITY_DAYS: int = 7
 
 
 settings = Settings()

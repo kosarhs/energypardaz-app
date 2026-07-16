@@ -20,7 +20,15 @@ from app.db.base import Base
 
 # Import every module's models here so Alembic's `--autogenerate` can see
 # them (they register themselves on `Base.metadata` just by being imported).
+from app.modules.admin.models import AuditLog  # noqa: F401
+from app.modules.bills.models import Bill  # noqa: F401
+from app.modules.invoices.models import Invoice  # noqa: F401
+from app.modules.departments.models import Department  # noqa: F401
+from app.modules.purchase.models import Order, PricingConfig  # noqa: F401
+from app.modules.tickets.models import Ticket, TicketMessage  # noqa: F401
+from app.modules.transactions.models import PaymentTransaction  # noqa: F401
 from app.modules.users.models import User  # noqa: F401
+from app.modules.wallet.models import Wallet, WalletTransaction  # noqa: F401
 
 # Alembic Config object, giving access to values within alembic.ini
 config = context.config

@@ -18,6 +18,7 @@ frontend/.next/
 frontend/out/
 frontend/build/
 frontend/npm-debug.log*
+frontend/*.tsbuildinfo
 
 # OS / editor
 .DS_Store

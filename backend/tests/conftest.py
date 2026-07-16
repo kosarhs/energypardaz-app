@@ -1,0 +1,148 @@
+"""
+Shared fixtures for endpoint-level tests.
+
+These tests exercise the real FastAPI app through `TestClient`, which talks
+to the same (dev) Postgres/Redis that `docker compose up` already runs -
+this is the same stack the app uses normally, not a separate test
+database. Each test creates its own throwaway user with a random phone
+number, so tests don't collide with each other or with real accounts.
+"""
+
+import random
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.modules.auth.router as auth_router_module
+from app.core.redis_client import redis_client
+from app.db.session import SessionLocal
+from app.main import app
+from app.modules.users.models import User, UserRole
+
+client = TestClient(app)
+
+_CODE_RE = re.compile(r"(\d{6})")
+
+
+class CapturingSmsProvider:
+    """Stands in for MockSmsProvider so tests can read the OTP code that was 'sent' without scraping logs."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, str]] = []
+
+    def send_sms(self, phone_number: str, message: str) -> None:
+        self.messages.append((phone_number, message))
+
+    def last_code(self) -> str:
+        assert self.messages, "No SMS was sent."
+        match = _CODE_RE.search(self.messages[-1][1])
+        assert match, f"No OTP code found in last SMS: {self.messages[-1][1]}"
+        return match.group(1)
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """
+    Every OTP/login endpoint is rate-limited per spec §8. Without this,
+    running many tests back-to-back (each one logging in a fresh user)
+    would eventually trip the per-IP limiter, since TestClient always uses
+    the same source IP. Resetting before each test isolates test-to-test
+    interference from the rate limiter's *own* behavior, which gets its
+    own dedicated test instead.
+    """
+    for key in redis_client.scan_iter(match="ratelimit:*"):
+        redis_client.delete(key)
+    yield
+
+
+@pytest.fixture()
+def api() -> TestClient:
+    return client
+
+
+@pytest.fixture()
+def sms(monkeypatch) -> CapturingSmsProvider:
+    provider = CapturingSmsProvider()
+    monkeypatch.setattr(auth_router_module, "get_sms_provider", lambda: provider)
+    return provider
+
+
+def random_phone() -> str:
+    return "+989" + "".join(random.choices("0123456789", k=9))
+
+
+def create_user_and_login(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    """Runs the real OTP request/verify flow for a brand-new random phone number and returns the tokens + phone."""
+    phone = random_phone()
+    r = api.post("/auth/otp/request", json={"phone_number": phone})
+    assert r.status_code == 200, r.text
+
+    code = sms.last_code()
+    v = api.post("/auth/otp/verify", json={"phone_number": phone, "code": code})
+    assert v.status_code == 200, v.text
+
+    tokens = v.json()
+    return {"phone": phone, "access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"]}
+
+
+@pytest.fixture()
+def user_a(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    return create_user_and_login(api, sms)
+
+
+@pytest.fixture()
+def user_b(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    return create_user_and_login(api, sms)
+
+
+@pytest.fixture()
+def auth_headers(user_a: dict) -> dict:
+    return {"Authorization": f"Bearer {user_a['access_token']}"}
+
+
+@pytest.fixture()
+def auth_headers_b(user_b: dict) -> dict:
+    return {"Authorization": f"Bearer {user_b['access_token']}"}
+
+
+def set_user_role(phone: str, role: UserRole) -> None:
+    """
+    Directly promotes a test user's role in the DB. There's no real
+    endpoint for this yet (that's the not-yet-built `admin` module's
+    `GET/PATCH /admin/users`), so tests that need a staff/admin user reach
+    straight into the DB, exactly like a one-off manual promotion would.
+    """
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.phone_number == phone).one()
+        user.role = role
+        db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def dept_admin_headers(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    admin = create_user_and_login(api, sms)
+    set_user_role(admin["phone"], UserRole.dept_admin)
+    return {"Authorization": f"Bearer {admin['access_token']}"}
+
+
+@pytest.fixture()
+def support_agent_headers(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    agent = create_user_and_login(api, sms)
+    set_user_role(agent["phone"], UserRole.support_agent)
+    return {"Authorization": f"Bearer {agent['access_token']}"}
+
+
+@pytest.fixture()
+def super_admin(api: TestClient, sms: CapturingSmsProvider) -> dict:
+    admin = create_user_and_login(api, sms)
+    set_user_role(admin["phone"], UserRole.super_admin)
+    return admin
+
+
+@pytest.fixture()
+def super_admin_headers(super_admin: dict) -> dict:
+    return {"Authorization": f"Bearer {super_admin['access_token']}"}

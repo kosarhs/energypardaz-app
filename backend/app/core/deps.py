@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import TokenType, decode_token
 from app.db.session import get_db
-from app.modules.users.models import User
+from app.modules.users.models import User, UserRole
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -42,3 +42,21 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive.")
 
     return user
+
+
+def require_role(*allowed_roles: UserRole):
+    """
+    RBAC dependency factory - spec §4.6 ("RBAC enforced server-side ...
+    every endpoint declares required role(s)") and §10 (role table). Usage:
+    `current_user: User = Depends(require_role(UserRole.dept_admin, UserRole.super_admin))`.
+    """
+
+    def _check_role(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to perform this action.",
+            )
+        return current_user
+
+    return _check_role
