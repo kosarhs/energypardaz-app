@@ -1,4 +1,5 @@
-# Departments module (placeholder) - admin: support departments
+# Departments module - spec §6 ("departments").
 #
-# Will contain: department CRUD, agent assignment.
-# Not implemented yet - scaffold only.
+# Contains only the Department model for now, with a few rows seeded via
+# migration. Full admin CRUD (create/edit departments, assign agents)
+# belongs to the `admin` module - not built yet.
