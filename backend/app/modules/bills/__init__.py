@@ -1,5 +1,9 @@
-# Bills module (placeholder) - "My Bills"
+# Bills module - "My Bills"
 #
-# Will contain: saved bills CRUD, and the bill PDF extraction endpoint
-# (backed by the mock implementation from integrations/pdf_extraction).
-# Not implemented yet - scaffold only.
+# The `bills` table (models.py) and CRUD endpoints (GET/POST /bills,
+# PATCH/DELETE /bills/{id}, router.py) now exist - a user can save/edit/
+# remove references to their own real-world electricity subscriptions.
+#
+# Still to come: the `POST /bills/extract` PDF-extraction endpoint, backed
+# by the mock implementation in integrations/pdf_extraction (spec §9.1) -
+# not built yet.
