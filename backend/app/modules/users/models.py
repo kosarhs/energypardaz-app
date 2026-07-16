@@ -15,13 +15,15 @@ implementation is not a 100% literal copy of the spec table:
   constraint, because the `organizations` table (Phase 2) does not exist yet.
   This matches the project owner's explicit instruction to "skip
   organization_id logic for now, just leave the column."
+- `department_id` is an addition beyond the spec's literal §6 column list -
+  see its own comment below.
 """
 
 import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -62,9 +64,22 @@ class User(Base):
     # Phase 2 field - see module docstring above.
     organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
+    # Not in the spec's original §6 "users" table - added so the admin
+    # module's "assign agents [to departments]" behavior note (§8) has
+    # something real to set. Only meaningful for `support_agent`/
+    # `dept_admin` accounts; enforced in the admin router, not here.
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("departments.id"), nullable=True
+    )
+
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @property
+    def has_password(self) -> bool:
+        """Whether this account can log in via POST /auth/login (username+password), not just OTP."""
+        return self.password_hash is not None
