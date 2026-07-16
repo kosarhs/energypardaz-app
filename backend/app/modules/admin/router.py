@@ -61,9 +61,11 @@ from app.modules.admin.schemas import (
     SupportReportOut,
 )
 from app.modules.departments.models import Department
+from app.modules.notifications.models import NotificationChannel
+from app.modules.notifications.service import send_notification
 from app.modules.purchase.models import PricingConfig
 from app.modules.tickets.models import Ticket, TicketStatus
-from app.modules.tickets.service import apply_status_transition
+from app.modules.tickets.service import apply_status_transition, notify_ticket_status_change_if_changed
 from app.modules.transactions.models import PaymentTransaction, PaymentTransactionStatus
 from app.modules.users.models import User, UserRole
 from app.modules.wallet.models import Wallet, WalletTransaction, WalletTransactionStatus, WalletTransactionType
@@ -340,6 +342,7 @@ def update_any_ticket(
     if ticket is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found.")
 
+    old_status = ticket.status
     changes: dict[str, dict[str, object]] = {}
 
     if payload.department_id is not None:
@@ -379,6 +382,8 @@ def update_any_ticket(
 
     db.commit()
     db.refresh(ticket)
+
+    notify_ticket_status_change_if_changed(db, ticket, old_status)
     return ticket
 
 
@@ -489,6 +494,18 @@ def approve_withdrawal(
         meta={"amount": str(txn.amount), "user_id": str(wallet.user_id)},
     )
     db.commit()
+
+    owner = db.get(User, wallet.user_id)
+    if owner is not None:
+        send_notification(
+            db,
+            user=owner,
+            channel=NotificationChannel.sms,
+            template_key="wallet_withdrawal_approved",
+            message=f"Your wallet withdrawal of {txn.amount:,.0f} Toman has been approved.",
+            payload={"transaction_id": str(txn.id), "amount": str(txn.amount)},
+        )
+
     return _withdrawal_out(txn, wallet.user_id)
 
 

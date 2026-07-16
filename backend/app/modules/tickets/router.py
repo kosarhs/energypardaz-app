@@ -41,7 +41,7 @@ from app.modules.tickets.schemas import (
     TicketOut,
     TicketStatusIn,
 )
-from app.modules.tickets.service import apply_status_transition
+from app.modules.tickets.service import apply_status_transition, notify_ticket_status_change_if_changed
 from app.modules.users.models import User, UserRole
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
@@ -149,9 +149,12 @@ def update_ticket_status(
     db: Session = Depends(get_db),
 ) -> Ticket:
     ticket = _get_any_ticket_or_404(db, ticket_id)
+    old_status = ticket.status
     apply_status_transition(ticket, payload.status)
     db.commit()
     db.refresh(ticket)
+
+    notify_ticket_status_change_if_changed(db, ticket, old_status)
     return ticket
 
 
@@ -170,10 +173,13 @@ def assign_ticket_department(
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
 
+    old_status = ticket.status
     ticket.department_id = department.id
     apply_status_transition(ticket, TicketStatus.assigned)
     db.commit()
     db.refresh(ticket)
+
+    notify_ticket_status_change_if_changed(db, ticket, old_status)
     return ticket
 
 

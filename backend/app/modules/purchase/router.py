@@ -22,6 +22,8 @@ from app.modules.purchase.pricing import (
     calculate_purchase_price,
     get_rates_from_pricing_config,
 )
+from app.modules.notifications.models import NotificationChannel
+from app.modules.notifications.service import send_notification
 from app.modules.purchase.schemas import (
     OrderConfirmPaymentIn,
     OrderCreateIn,
@@ -193,5 +195,15 @@ def mock_confirm_payment(
         PaymentTransactionStatus.success if payload.status == OrderStatus.paid else PaymentTransactionStatus.failed
     )
     resolve_payment_transaction(db, PaymentRelatedType.order_payment, order.id, new_txn_status)
+
+    if payload.status == OrderStatus.paid:
+        send_notification(
+            db,
+            user=current_user,
+            channel=NotificationChannel.sms,
+            template_key="order_payment_success",
+            message=f"Your payment of {order.calculated_price:,.0f} Toman for order #{str(order.id)[:8]} was successful.",
+            payload={"order_id": str(order.id), "amount": str(order.calculated_price)},
+        )
 
     return order

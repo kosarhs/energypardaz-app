@@ -18,10 +18,12 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.modules.integrations.payment_gateway import get_payment_gateway
+from app.modules.notifications.models import NotificationChannel
+from app.modules.notifications.service import send_notification
 from app.modules.transactions.models import PaymentRelatedType, PaymentTransactionStatus
 from app.modules.transactions.service import record_payment_transaction, resolve_payment_transaction
 from app.modules.users.models import User
-from app.modules.wallet.models import Wallet, WalletTransaction, WalletTransactionType
+from app.modules.wallet.models import Wallet, WalletTransaction, WalletTransactionStatus, WalletTransactionType
 from app.modules.wallet.schemas import (
     DepositIn,
     DepositOut,
@@ -167,6 +169,15 @@ def mock_transaction_callback(
             txn.id,
             PaymentTransactionStatus(payload.status.value),
         )
+        if payload.status == WalletTransactionStatus.success:
+            send_notification(
+                db,
+                user=current_user,
+                channel=NotificationChannel.sms,
+                template_key="wallet_deposit_success",
+                message=f"Your wallet deposit of {txn.amount:,.0f} Toman was successful.",
+                payload={"transaction_id": str(txn.id), "amount": str(txn.amount)},
+            )
 
     return MockCallbackOut(
         transaction=WalletTransactionOut.model_validate(txn),

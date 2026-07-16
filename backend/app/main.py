@@ -12,6 +12,9 @@ Real routers are added and included here one module at a time. So far:
 - `tickets` (§7 "Tickets"): support ticketing, threaded replies, admin routing.
 - `admin` (§7 "Admin"): user/department/ticket/transaction/pricing-config
   management and wallet-withdrawal approval, restricted to admin roles.
+- `notifications` (§7 "Notifications"): notification center + mark-as-read;
+  rows are created by the other modules above whenever an OTP is sent, a
+  payment succeeds, or a ticket status changes.
 """
 
 import logging
@@ -24,6 +27,7 @@ from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.bills.router import router as bills_router
 from app.modules.invoices.router import router as invoices_router
+from app.modules.notifications.router import router as notifications_router
 from app.modules.purchase.router import router as purchase_router
 from app.modules.tickets.router import router as tickets_router
 from app.modules.transactions.router import router as transactions_router
@@ -57,6 +61,7 @@ app.include_router(invoices_router)
 app.include_router(transactions_router)
 app.include_router(tickets_router)
 app.include_router(admin_router)
+app.include_router(notifications_router)
 
 
 @app.get("/health")

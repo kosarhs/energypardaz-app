@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.modules.auth.router as auth_router_module
+import app.modules.notifications.service as notifications_service_module
 from app.core.redis_client import redis_client
 from app.db.session import SessionLocal
 from app.main import app
@@ -64,7 +65,14 @@ def api() -> TestClient:
 @pytest.fixture()
 def sms(monkeypatch) -> CapturingSmsProvider:
     provider = CapturingSmsProvider()
+    # Two call sites need patching, not one: auth/router.py sends directly
+    # for brand-new phone numbers (no user row yet to notify), while
+    # everything else (existing-user OTPs, payment/ticket notifications)
+    # goes through notifications/service.py's send_notification(). Both
+    # must resolve to the SAME provider instance so `sms.last_code()`
+    # always sees every message, regardless of which path sent it.
     monkeypatch.setattr(auth_router_module, "get_sms_provider", lambda: provider)
+    monkeypatch.setattr(notifications_service_module, "get_sms_provider", lambda: provider)
     return provider
 
 

@@ -44,6 +44,8 @@ from app.modules.auth.schemas import (
 )
 from app.modules.auth.token_denylist import is_token_revoked, revoke_token
 from app.modules.integrations.sms_provider import get_sms_provider
+from app.modules.notifications.models import NotificationChannel
+from app.modules.notifications.service import send_notification
 from app.modules.users.models import User, UserRole
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -69,15 +71,30 @@ def _issue_tokens(user: User) -> TokenOut:
 
 
 @router.post("/otp/request", response_model=MessageOut)
-def request_otp(payload: OTPRequestIn, request: Request) -> MessageOut:
+def request_otp(payload: OTPRequestIn, request: Request, db: Session = Depends(get_db)) -> MessageOut:
     _otp_phone_limiter(payload.phone_number)
     _otp_ip_limiter(_client_ip(request))
 
     code = generate_and_store_otp("login", payload.phone_number)
-    get_sms_provider().send_sms(
-        payload.phone_number,
-        f"Your Electricity Platform verification code is: {code}",
-    )
+    message = f"Your Electricity Platform verification code is: {code}"
+
+    # A brand-new phone number has no `users` row yet (accounts are
+    # created on first OTP *verify*, not on request - see verify_otp_code
+    # below), so there's no user_id to attach a notifications row to in
+    # that case; the SMS itself still goes out either way, it just isn't
+    # logged in the notification center until the account exists.
+    existing_user = db.scalar(select(User).where(User.phone_number == payload.phone_number))
+    if existing_user is not None:
+        send_notification(
+            db,
+            user=existing_user,
+            channel=NotificationChannel.sms,
+            template_key="otp_login",
+            message=message,
+        )
+    else:
+        get_sms_provider().send_sms(payload.phone_number, message)
+
     return MessageOut(message="A verification code has been sent to your phone number.")
 
 
@@ -162,9 +179,12 @@ def password_forgot(payload: PasswordForgotIn, request: Request, db: Session = D
     user = db.scalar(select(User).where(User.phone_number == payload.phone_number))
     if user is not None and user.is_active:
         code = generate_and_store_otp("password_reset", payload.phone_number)
-        get_sms_provider().send_sms(
-            payload.phone_number,
-            f"Your Electricity Platform password reset code is: {code}",
+        send_notification(
+            db,
+            user=user,
+            channel=NotificationChannel.sms,
+            template_key="otp_password_reset",
+            message=f"Your Electricity Platform password reset code is: {code}",
         )
 
     # Same response whether or not the phone number is registered, so this
