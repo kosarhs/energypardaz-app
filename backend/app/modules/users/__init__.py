@@ -1,5 +1,5 @@
-# Users module (placeholder)
+# Users module.
 #
-# Will contain: user profile (GET/PATCH /users/me), roles, and the `users`
-# SQLAlchemy model.
-# Not implemented yet - scaffold only.
+# The `users` table (models.py) now exists, owned by this module per the
+# modular-monolith design (spec §4.2) - the `auth` module imports it but does
+# not own it. Profile endpoints (GET/PATCH /users/me) are not built yet.

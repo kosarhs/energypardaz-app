@@ -18,6 +18,10 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import settings
 from app.db.base import Base
 
+# Import every module's models here so Alembic's `--autogenerate` can see
+# them (they register themselves on `Base.metadata` just by being imported).
+from app.modules.users.models import User  # noqa: F401
+
 # Alembic Config object, giving access to values within alembic.ini
 config = context.config
 
