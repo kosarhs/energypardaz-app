@@ -1,5 +1,8 @@
-# Wallet module (placeholder)
-#
-# Will contain: wallet balance, deposit/withdraw endpoints, wallet
-# transactions history.
-# Not implemented yet - scaffold only.
+"""
+Wallet module - spec §7 ("Wallet").
+
+Contains: the Wallet/WalletTransaction models, the balance state-machine
+(service.py), and the wallet + deposit/withdraw + mock-callback endpoints.
+Deposits/withdrawals use `MockPaymentGateway` until a real gateway is
+connected.
+"""
