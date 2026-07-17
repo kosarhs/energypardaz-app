@@ -31,6 +31,7 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "Invoice not found.": "فاکتور مورد نظر یافت نشد.",
   "Provide either order_id (to invoice an existing order) or amount (for a manual proforma).":
     "یک سفارش را انتخاب کنید یا مبلغ دلخواه را وارد کنید.",
+  "Ticket not found.": "درخواست پشتیبانی یافت نشد.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";

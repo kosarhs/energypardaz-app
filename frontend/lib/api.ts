@@ -416,3 +416,55 @@ export function mockWalletCallback(
 ): Promise<{ transaction: WalletTransaction; wallet: Wallet }> {
   return authSend(`/wallet/transactions/${transactionId}/mock-callback`, accessToken, "POST", { status });
 }
+
+export type TicketPriority = "normal" | "urgent";
+export type TicketStatus = "open" | "in_review" | "assigned" | "closed";
+export type TicketMessageSenderType = "user" | "agent";
+
+export interface TicketMessage {
+  id: string;
+  sender_type: TicketMessageSenderType;
+  message: string;
+  attachment_url: string | null;
+  created_at: string;
+}
+
+export interface Ticket {
+  id: string;
+  department_id: string | null;
+  category: string;
+  priority: TicketPriority;
+  status: TicketStatus;
+  subject: string;
+  sla_due_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketDetail extends Ticket {
+  messages: TicketMessage[];
+}
+
+export function getTickets(accessToken: string): Promise<Ticket[]> {
+  return authGet("/tickets", accessToken);
+}
+
+export function getTicket(accessToken: string, ticketId: string): Promise<TicketDetail> {
+  return authGet(`/tickets/${ticketId}`, accessToken);
+}
+
+export function createTicket(
+  accessToken: string,
+  payload: { subject: string; category: string; priority: TicketPriority; message: string }
+): Promise<TicketDetail> {
+  return authSend("/tickets", accessToken, "POST", payload);
+}
+
+export function addTicketMessage(
+  accessToken: string,
+  ticketId: string,
+  message: string
+): Promise<TicketMessage> {
+  return authSend(`/tickets/${ticketId}/messages`, accessToken, "POST", { message });
+}
