@@ -21,6 +21,7 @@ import {
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
 import { formatDateTime, formatToman } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<PaymentTransactionStatus, string> = {
   pending: "در انتظار",
@@ -62,6 +63,7 @@ export default function TransactionsPage() {
     getMe(token)
       .then((meRes) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
       })
       .catch((err) => {

@@ -30,6 +30,7 @@ import {
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
 import { formatDate, formatDateTime, formatMonthShort, formatNumber, formatToman } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const TRANSACTION_TYPE_LABEL: Record<string, string> = {
   wallet_topup: "واریز کیف پول",
@@ -112,6 +113,7 @@ export default function DashboardPage() {
           getInvoices(token as string),
         ]);
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(me.role, router)) return;
         setData({ me, summary, consumption, payments, transactions, invoices });
       } catch (err) {
         if (cancelled) return;

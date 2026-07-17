@@ -19,6 +19,7 @@ import app.modules.notifications.service as notifications_service_module
 from app.core.redis_client import redis_client
 from app.db.session import SessionLocal
 from app.main import app
+from app.modules.departments.models import Department
 from app.modules.users.models import User, UserRole
 
 client = TestClient(app)
@@ -154,3 +155,64 @@ def super_admin(api: TestClient, sms: CapturingSmsProvider) -> dict:
 @pytest.fixture()
 def super_admin_headers(super_admin: dict) -> dict:
     return {"Authorization": f"Bearer {super_admin['access_token']}"}
+
+
+def create_department(name: str | None = None) -> str:
+    """Creates a department directly in the DB - same spirit as `set_user_role`: there's a real `POST /admin/departments` now, but it's `super_admin`-only, so tests that just need *a* department to scope a `dept_admin`/`support_agent` fixture to reach straight into the DB instead of spinning up a super_admin just for setup."""
+    db = SessionLocal()
+    try:
+        department = Department(name=name or f"Test Dept {random_phone()[-8:]}")
+        db.add(department)
+        db.commit()
+        db.refresh(department)
+        return str(department.id)
+    finally:
+        db.close()
+
+
+def set_user_department(phone: str, department_id: str | None) -> None:
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.phone_number == phone).one()
+        user.department_id = department_id
+        db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def department_a() -> str:
+    """A dedicated (not one of the seeded/shared) department, so ticket-count assertions in RBAC-scoping tests aren't polluted by other tests' data."""
+    return create_department()
+
+
+@pytest.fixture()
+def department_b() -> str:
+    return create_department()
+
+
+@pytest.fixture()
+def dept_admin_with_department(api: TestClient, sms: CapturingSmsProvider, department_a: str) -> dict:
+    """A `dept_admin` actually scoped to a department - spec §10's "within their department" only means something once one is assigned. Plain `dept_admin_headers` deliberately has `department_id=None` (tests general RBAC gating, not scoping)."""
+    admin = create_user_and_login(api, sms)
+    set_user_role(admin["phone"], UserRole.dept_admin)
+    set_user_department(admin["phone"], department_a)
+    return {**admin, "department_id": department_a}
+
+
+@pytest.fixture()
+def dept_admin_with_department_headers(dept_admin_with_department: dict) -> dict:
+    return {"Authorization": f"Bearer {dept_admin_with_department['access_token']}"}
+
+
+@pytest.fixture()
+def support_agent_with_department(api: TestClient, sms: CapturingSmsProvider, department_a: str) -> dict:
+    agent = create_user_and_login(api, sms)
+    set_user_role(agent["phone"], UserRole.support_agent)
+    set_user_department(agent["phone"], department_a)
+    return {**agent, "department_id": department_a}
+
+
+@pytest.fixture()
+def support_agent_with_department_headers(support_agent_with_department: dict) -> dict:
+    return {"Authorization": f"Bearer {support_agent_with_department['access_token']}"}

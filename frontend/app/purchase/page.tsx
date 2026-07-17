@@ -28,6 +28,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime, formatNumber, formatToman } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<Order["status"], string> = {
   draft: "پیش‌نویس",
@@ -89,6 +90,7 @@ export default function PurchasePage() {
     Promise.all([getMe(token), getBills(token), getOrders(token)])
       .then(([meRes, billsRes, ordersRes]) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
         setBills(billsRes.filter((b) => b.is_active));
         setOrders(ordersRes);

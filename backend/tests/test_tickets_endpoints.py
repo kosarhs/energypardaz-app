@@ -126,19 +126,26 @@ def test_regular_user_cannot_change_status_or_assign(api: TestClient, auth_heade
 
 
 def test_dept_admin_can_change_status_and_assign_department(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
+    """
+    Uses `super_admin_headers` (not `dept_admin_headers`) because this
+    exercises arbitrary/cross-department assignment, which per spec §10
+    is `super_admin`-only once `dept_admin` is department-scoped - see
+    `test_rbac_separation.py` for the department-scoped `dept_admin`
+    behavior specifically.
+    """
     ticket = _create_ticket(api, auth_headers)
     dept_id = _any_department_id()
 
     status_update = api.patch(
-        f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=dept_admin_headers
+        f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=super_admin_headers
     )
     assert status_update.status_code == 200
     assert status_update.json()["status"] == "in_review"
 
     assign = api.patch(
-        f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=dept_admin_headers
+        f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=super_admin_headers
     )
     assert assign.status_code == 200
     assert assign.json()["department_id"] == dept_id
@@ -148,25 +155,25 @@ def test_dept_admin_can_change_status_and_assign_department(
     assert fetched.json()["department_id"] == dept_id
 
 
-def test_cannot_reassign_a_closed_ticket(api: TestClient, auth_headers: dict, dept_admin_headers: dict) -> None:
+def test_cannot_reassign_a_closed_ticket(api: TestClient, auth_headers: dict, super_admin_headers: dict) -> None:
     ticket = _create_ticket(api, auth_headers)
     dept_id = _any_department_id()
 
-    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "closed"}, headers=dept_admin_headers)
+    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "closed"}, headers=super_admin_headers)
 
     assign = api.patch(
-        f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=dept_admin_headers
+        f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=super_admin_headers
     )
     assert assign.status_code == 409
 
 
-def test_assign_to_nonexistent_department_is_404(api: TestClient, auth_headers: dict, dept_admin_headers: dict) -> None:
+def test_assign_to_nonexistent_department_is_404(api: TestClient, auth_headers: dict, super_admin_headers: dict) -> None:
     ticket = _create_ticket(api, auth_headers)
 
     assign = api.patch(
         f"/tickets/{ticket['id']}/assign",
         json={"department_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6"},
-        headers=dept_admin_headers,
+        headers=super_admin_headers,
     )
     assert assign.status_code == 404
 

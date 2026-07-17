@@ -20,6 +20,11 @@ class UserMeOut(BaseModel):
     full_name: str | None
     company_name: str | None
     role: UserRole
+    # Only meaningful for `support_agent`/`dept_admin` - which department's
+    # tickets this account is scoped to (spec §10). Exposed on `/users/me`
+    # (not just `/admin/users`) so the frontend can drive its own staff-vs-
+    # customer navigation/RBAC without a separate admin-only lookup.
+    department_id: UUID | None
     organization_id: UUID | None
     is_active: bool
     has_password: bool

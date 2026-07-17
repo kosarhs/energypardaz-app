@@ -36,11 +36,11 @@ class AdminUserOut(BaseModel):
 
 class AdminUserUpdateIn(BaseModel):
     """
-    Every field optional - send only what you want to change. `role`
-    changes are additionally restricted to `super_admin` even though the
-    rest of this endpoint is open to `dept_admin` too (spec §8: "RBAC
-    management (super-admin only)") - enforced in the router, not here,
-    since it depends on who's calling, not just the payload shape.
+    Every field optional - send only what you want to change. The whole
+    `PATCH /admin/users/{id}` endpoint is `super_admin`-only (spec §8:
+    "RBAC management (super-admin only)", and §10 grants user management
+    to `super_admin`'s "full access" only, not `dept_admin`) - enforced in
+    the router via `require_role`, not here.
 
     `department_id` is the "assign agents [to departments]" behavior note
     (§8) - only valid for `support_agent`/`dept_admin` accounts (checked
@@ -250,3 +250,25 @@ class SupportReportOut(BaseModel):
     overdue_tickets: int
     average_resolution_hours: float | None
     by_department: list[SupportDepartmentBreakdown]
+
+
+# ---------------------------------------------------------------------------
+# System settings (read-only) - spec §8 "System Settings (active gateway/
+# SMS provider, transaction thresholds)". These are `.env`-configured
+# (`app/core/config.py`), not a DB-backed table, so there's nothing to
+# PATCH yet without adding real persistence + a restart/reload story for
+# the process actually reading it - this endpoint is deliberately
+# read-only, surfacing what's already true instead of pretending to let a
+# `super_admin` change it from the UI.
+# ---------------------------------------------------------------------------
+
+
+class SystemSettingsOut(BaseModel):
+    app_name: str
+    environment: str
+    sms_provider: str
+    payment_gateway: str
+    price_engine_mode: str
+    bill_extraction_mode: str
+    optimizer_mode: str
+    proforma_validity_days: int

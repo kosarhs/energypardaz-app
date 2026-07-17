@@ -7,17 +7,20 @@ export function AppShell({
   breadcrumb,
   actions,
   sidebarFooter,
+  variant = "customer",
   children,
 }: {
   navItems: SidebarNavItem[];
   breadcrumb?: ReactNode;
   actions?: ReactNode;
   sidebarFooter?: ReactNode;
+  /** "staff" gives the shell a visibly different (dark sidebar) look - see `Sidebar`'s `variant` prop. Only `AdminShell` sets this. */
+  variant?: "customer" | "staff";
   children: ReactNode;
 }) {
   return (
     <div className="flex min-h-screen">
-      <Sidebar items={navItems} footer={sidebarFooter} />
+      <Sidebar items={navItems} footer={sidebarFooter} variant={variant} />
       <div className="flex flex-1 flex-col">
         <Navbar breadcrumb={breadcrumb} actions={actions} />
         <main className="flex-1 p-6">{children}</main>

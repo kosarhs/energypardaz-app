@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { ApiError, getMe, setPassword, updateMe } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
+import { homeRouteForRole } from "@/lib/roles";
 
 /**
  * Shown right after a user logs in via OTP if their account doesn't have a
@@ -24,6 +25,10 @@ export default function SetPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Staff accounts can land here too (first-ever OTP login), so "done,
+  // where next" has to follow their role like everywhere else, not
+  // hardcode `/dashboard`.
+  const [homeRoute, setHomeRoute] = useState<"/dashboard" | "/admin">("/dashboard");
 
   useEffect(() => {
     const token = getAccessToken();
@@ -34,9 +39,11 @@ export default function SetPasswordPage() {
     getMe(token)
       .then((me) => {
         if (me.username) setUsername(me.username);
+        const home = homeRouteForRole(me.role);
+        setHomeRoute(home);
         if (me.has_password) {
-          // Nothing to do here anymore - send them on to the dashboard.
-          router.replace("/dashboard");
+          // Nothing to do here anymore - send them on to their home page.
+          router.replace(home);
           return;
         }
         setChecking(false);
@@ -71,7 +78,7 @@ export default function SetPasswordPage() {
     try {
       await updateMe(token, { username: username.trim() });
       await setPassword(token, password);
-      router.push("/dashboard");
+      router.push(homeRoute);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
@@ -120,7 +127,7 @@ export default function SetPasswordPage() {
           {loading ? "در حال ذخیره..." : "ذخیره و ادامه"}
         </Button>
 
-        <Button type="button" variant="ghost" className="w-full" onClick={() => router.push("/dashboard")}>
+        <Button type="button" variant="ghost" className="w-full" onClick={() => router.push(homeRoute)}>
           فعلاً رد شو
         </Button>
       </form>

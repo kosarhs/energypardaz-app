@@ -199,7 +199,7 @@ def test_order_payment_failure_creates_no_notification(api: TestClient, auth_hea
     assert not any(n["template_key"] == "order_payment_success" for n in notifications)
 
 
-def test_wallet_withdrawal_approval_creates_notification(api: TestClient, auth_headers: dict, dept_admin_headers: dict) -> None:
+def test_wallet_withdrawal_approval_creates_notification(api: TestClient, auth_headers: dict, super_admin_headers: dict) -> None:
     api.post("/wallet/deposit", json={"amount": 50000}, headers=auth_headers)
     deposit_id = api.get("/wallet/transactions", headers=auth_headers).json()[0]["id"]
     api.post(f"/wallet/transactions/{deposit_id}/mock-callback", json={"status": "success"}, headers=auth_headers)
@@ -207,7 +207,7 @@ def test_wallet_withdrawal_approval_creates_notification(api: TestClient, auth_h
     withdraw = api.post("/wallet/withdraw", json={"amount": 20000}, headers=auth_headers)
     withdraw_id = withdraw.json()["transaction"]["id"]
 
-    approve = api.post(f"/admin/wallet-withdrawals/{withdraw_id}/approve", headers=dept_admin_headers)
+    approve = api.post(f"/admin/wallet-withdrawals/{withdraw_id}/approve", headers=super_admin_headers)
     assert approve.status_code == 200
 
     notifications = api.get("/notifications", headers=auth_headers).json()
@@ -222,11 +222,11 @@ def test_wallet_withdrawal_approval_creates_notification(api: TestClient, auth_h
 
 
 def test_ticket_status_change_via_status_endpoint_creates_notification(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
     ticket = _create_ticket(api, auth_headers)
 
-    r = api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=dept_admin_headers)
+    r = api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=super_admin_headers)
     assert r.status_code == 200
 
     notifications = api.get("/notifications", headers=auth_headers).json()
@@ -236,13 +236,13 @@ def test_ticket_status_change_via_status_endpoint_creates_notification(
 
 
 def test_setting_ticket_to_same_status_does_not_duplicate_notification(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
     ticket = _create_ticket(api, auth_headers)
-    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=dept_admin_headers)
+    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=super_admin_headers)
 
     # Same status again - should be a no-op, not a second notification.
-    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=dept_admin_headers)
+    api.patch(f"/tickets/{ticket['id']}/status", json={"status": "in_review"}, headers=super_admin_headers)
 
     notifications = api.get("/notifications", headers=auth_headers).json()
     matches = [n for n in notifications if n["template_key"] == "ticket_status_changed"]
@@ -250,12 +250,12 @@ def test_setting_ticket_to_same_status_does_not_duplicate_notification(
 
 
 def test_ticket_assign_creates_notification_via_implicit_assigned_status(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
     ticket = _create_ticket(api, auth_headers)
-    dept_id = api.get("/admin/departments", headers=dept_admin_headers).json()[0]["id"]
+    dept_id = api.get("/admin/departments", headers=super_admin_headers).json()[0]["id"]
 
-    r = api.patch(f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=dept_admin_headers)
+    r = api.patch(f"/tickets/{ticket['id']}/assign", json={"department_id": dept_id}, headers=super_admin_headers)
     assert r.status_code == 200
     assert r.json()["status"] == "assigned"
 
@@ -266,11 +266,11 @@ def test_ticket_assign_creates_notification_via_implicit_assigned_status(
 
 
 def test_admin_ticket_status_update_creates_notification(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
     ticket = _create_ticket(api, auth_headers)
 
-    r = api.patch(f"/admin/tickets/{ticket['id']}", json={"status": "closed"}, headers=dept_admin_headers)
+    r = api.patch(f"/admin/tickets/{ticket['id']}", json={"status": "closed"}, headers=super_admin_headers)
     assert r.status_code == 200
 
     notifications = api.get("/notifications", headers=auth_headers).json()
@@ -280,11 +280,11 @@ def test_admin_ticket_status_update_creates_notification(
 
 
 def test_admin_ticket_priority_only_update_creates_no_status_notification(
-    api: TestClient, auth_headers: dict, dept_admin_headers: dict
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
     ticket = _create_ticket(api, auth_headers)
 
-    r = api.patch(f"/admin/tickets/{ticket['id']}", json={"priority": "urgent"}, headers=dept_admin_headers)
+    r = api.patch(f"/admin/tickets/{ticket['id']}", json={"priority": "urgent"}, headers=super_admin_headers)
     assert r.status_code == 200
     assert r.json()["priority"] == "urgent"
 

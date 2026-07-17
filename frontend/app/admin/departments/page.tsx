@@ -11,10 +11,11 @@ import { ApiError, createDepartment, type Department, getDepartments, updateDepa
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 export default function AdminDepartmentsPage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.departments);
 
   const [departments, setDepartments] = useState<Department[] | null>(null);
   const [loading, setLoading] = useState(true);

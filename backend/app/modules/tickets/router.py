@@ -142,13 +142,26 @@ def add_ticket_message(
     return message
 
 
-@router.patch("/{ticket_id}/status", response_model=TicketOut, dependencies=[Depends(require_role(*TICKET_ADMIN_ROLES))])
+def _require_department_scope(current_user: User, ticket: Ticket, target_department_id: uuid.UUID | None = None) -> None:
+    """Same department-scoping rule as `admin/router.py`'s `_require_ticket_department_access` - kept in sync since both endpoints touch the same `tickets` table under the same spec §10 rule."""
+    if current_user.role == UserRole.super_admin:
+        return
+    if current_user.department_id is None or ticket.department_id not in (None, current_user.department_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only access tickets in your own department.")
+    if target_department_id is not None and target_department_id != current_user.department_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only assign tickets to your own department.")
+
+
+@router.patch("/{ticket_id}/status", response_model=TicketOut)
 def update_ticket_status(
     ticket_id: uuid.UUID,
     payload: TicketStatusIn,
+    current_admin: User = Depends(require_role(*TICKET_ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ) -> Ticket:
     ticket = _get_any_ticket_or_404(db, ticket_id)
+    _require_department_scope(current_admin, ticket)
+
     old_status = ticket.status
     apply_status_transition(ticket, payload.status)
     db.commit()
@@ -158,16 +171,20 @@ def update_ticket_status(
     return ticket
 
 
-@router.patch("/{ticket_id}/assign", response_model=TicketOut, dependencies=[Depends(require_role(*TICKET_ADMIN_ROLES))])
+@router.patch("/{ticket_id}/assign", response_model=TicketOut)
 def assign_ticket_department(
     ticket_id: uuid.UUID,
     payload: TicketAssignIn,
+    current_admin: User = Depends(require_role(*TICKET_ADMIN_ROLES)),
     db: Session = Depends(get_db),
 ) -> Ticket:
     ticket = _get_any_ticket_or_404(db, ticket_id)
+    _require_department_scope(current_admin, ticket)
 
     if ticket.status == TicketStatus.closed:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot reassign a closed ticket.")
+
+    _require_department_scope(current_admin, ticket, target_department_id=payload.department_id)
 
     department = db.get(Department, payload.department_id)
     if department is None:

@@ -20,6 +20,7 @@ import {
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDate, formatNumber, formatToman } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 type ReportTab = "sales" | "support";
@@ -36,9 +37,13 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 export default function AdminReportsPage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.reports);
 
+  // `dept_admin` never gets the sales report (§8/§10 - revenue is
+  // finance-only) - default straight to the one tab they can actually
+  // load, so they don't land on a tab that immediately 403s.
   const [tab, setTab] = useState<ReportTab>("sales");
+  const canViewSales = me?.role === "super_admin";
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -50,7 +55,12 @@ export default function AdminReportsPage() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (me && !canViewSales) setTab("support");
+  }, [me, canViewSales]);
+
+  useEffect(() => {
     if (!me) return;
+    if (tab === "sales" && !canViewSales) return; // about to be switched to "support" by the effect above
     const token = getAccessToken();
     if (!token) return;
 
@@ -77,7 +87,7 @@ export default function AdminReportsPage() {
     return () => {
       cancelled = true;
     };
-  }, [me, tab, dateFrom, dateTo]);
+  }, [me, tab, dateFrom, dateTo, canViewSales]);
 
   function resetFilters() {
     setDateFrom("");
@@ -131,7 +141,7 @@ export default function AdminReportsPage() {
         <Card className="flex flex-col gap-4">
           <Tabs
             items={[
-              { id: "sales", label: "گزارش فروش" },
+              ...(canViewSales ? [{ id: "sales", label: "گزارش فروش" }] : []),
               { id: "support", label: "گزارش پشتیبانی" },
             ]}
             value={tab}

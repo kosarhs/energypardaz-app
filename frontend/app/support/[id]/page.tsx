@@ -21,6 +21,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<TicketDetail["status"], string> = {
   open: "باز",
@@ -75,6 +76,7 @@ export default function SupportTicketPage() {
     Promise.all([getMe(token), getTicket(token, ticketId)])
       .then(([meRes, ticketRes]) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
         setTicket(ticketRes);
       })

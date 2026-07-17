@@ -26,6 +26,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage
 import { toPersianMessage } from "@/lib/errors";
 import { formatDate, formatDateTime, formatToman } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<Invoice["status"], string> = {
   open: "باز",
@@ -76,6 +77,7 @@ export default function InvoicesPage() {
     Promise.all([getMe(token), getInvoices(token), getOrders(token)])
       .then(([meRes, invoicesRes, ordersRes]) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
         setInvoices(invoicesRes);
         setOrders(ordersRes);

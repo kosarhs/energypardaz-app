@@ -17,10 +17,11 @@ import {
   updateAdminUser,
   type UserRole,
 } from "@/lib/api";
-import { ROLE_LABEL, STAFF_ROLES } from "@/lib/adminLabels";
+import { DEPARTMENT_ASSIGNABLE_ROLES, ROLE_LABEL } from "@/lib/adminLabels";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 const ROLE_OPTIONS: UserRole[] = ["customer", "org_staff", "org_approver", "support_agent", "dept_admin", "super_admin"];
@@ -36,7 +37,7 @@ interface EditState {
 }
 
 export default function AdminUsersPage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.users);
 
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -135,7 +136,7 @@ export default function AdminUsersPage() {
     if (!original) return;
 
     const resultingRole = me.role === "super_admin" ? editState.role : original.role;
-    if (editState.department_id && !STAFF_ROLES.includes(resultingRole)) {
+    if (editState.department_id && !DEPARTMENT_ASSIGNABLE_ROLES.includes(resultingRole)) {
       setEditError("بخش فقط برای کارشناسان پشتیبانی یا مدیران بخش قابل تنظیم است.");
       return;
     }
@@ -347,7 +348,7 @@ export default function AdminUsersPage() {
                                   <label className="text-body-sm font-medium text-ink-700">بخش</label>
                                   <select
                                     value={editState.department_id}
-                                    disabled={!STAFF_ROLES.includes(editState.role)}
+                                    disabled={!DEPARTMENT_ASSIGNABLE_ROLES.includes(editState.role)}
                                     onChange={(e) => setEditState({ ...editState, department_id: e.target.value })}
                                     className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100 disabled:cursor-not-allowed disabled:opacity-50"
                                   >

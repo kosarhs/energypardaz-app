@@ -24,6 +24,7 @@ export function AdminShell({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const visibleNavItems = adminNavItems.filter((item) => item.permission(me.role));
 
   async function handleLogout() {
     const refreshToken = getRefreshToken();
@@ -40,7 +41,8 @@ export function AdminShell({
 
   return (
     <AppShell
-      navItems={adminNavItems}
+      navItems={visibleNavItems}
+      variant="staff"
       breadcrumb={
         <div className="flex items-center gap-2">
           <ShieldCheck size={16} className="text-primary" />

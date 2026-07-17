@@ -22,29 +22,51 @@ export interface SidebarNavItem {
 export interface SidebarProps {
   items: SidebarNavItem[];
   footer?: ReactNode;
+  /**
+   * "staff" renders a visibly different (dark) shell instead of the
+   * customer app's light one - the user's explicit ask for the two apps to
+   * look distinct at a glance, not just route differently. Used only by
+   * `AdminShell`; every customer page keeps the default "customer" look.
+   */
+  variant?: "customer" | "staff";
 }
 
 /** Collapsible sidebar menu. Sits on the right edge of the app shell automatically, since flex row layout follows `dir="rtl"` from the root layout. */
-export function Sidebar({ items, footer }: SidebarProps) {
+export function Sidebar({ items, footer, variant = "customer" }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
+  const isStaff = variant === "staff";
 
   return (
     <aside
       className={cn(
-        "flex h-screen flex-col justify-between border-l border-border bg-surface transition-[width] duration-300",
+        "flex h-screen flex-col justify-between border-l transition-[width] duration-300",
+        isStaff ? "border-ink-900/40 bg-ink-900" : "border-border bg-surface",
         collapsed ? "w-20" : "w-72"
       )}
     >
       <div>
         <div className="flex items-center justify-between px-4 py-6">
-          {!collapsed && <Logo />}
+          {!collapsed && (
+            <div className="flex flex-col gap-1">
+              <Logo showWordmark={!isStaff} />
+              {isStaff && (
+                <div className="flex items-center gap-2">
+                  <span className="text-heading-3 text-white">انرژی‌پرداز</span>
+                  <span className="inline-flex items-center rounded-full bg-primary-400/25 px-2 py-0.5 text-caption font-semibold text-primary-300">
+                    پنل کارکنان
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? "باز کردن منو" : "بستن منو"}
             className={cn(
-              "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-500 transition-colors hover:bg-primary-light hover:text-primary-dark",
+              "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors",
+              isStaff ? "text-ink-300 hover:bg-white/10 hover:text-white" : "text-ink-500 hover:bg-primary-light hover:text-primary-dark",
               collapsed && "mx-auto"
             )}
           >
@@ -65,7 +87,9 @@ export function Sidebar({ items, footer }: SidebarProps) {
                   collapsed && "justify-center",
                   active
                     ? "bg-primary text-white shadow-card"
-                    : "text-ink-700 hover:bg-primary-light hover:text-primary-dark"
+                    : isStaff
+                      ? "text-ink-300 hover:bg-white/10 hover:text-white"
+                      : "text-ink-700 hover:bg-primary-light hover:text-primary-dark"
                 )}
               >
                 <span className="shrink-0 [&>svg]:h-[18px] [&>svg]:w-[18px]">{item.icon}</span>
@@ -74,7 +98,7 @@ export function Sidebar({ items, footer }: SidebarProps) {
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 text-caption font-semibold",
-                      active ? "bg-white/20 text-white" : "bg-primary-light text-primary-dark"
+                      active ? "bg-white/20 text-white" : isStaff ? "bg-white/10 text-white" : "bg-primary-light text-primary-dark"
                     )}
                   >
                     {item.badge}
@@ -86,7 +110,9 @@ export function Sidebar({ items, footer }: SidebarProps) {
         </nav>
       </div>
 
-      {footer && !collapsed && <div className="border-t border-border p-4">{footer}</div>}
+      {footer && !collapsed && (
+        <div className={cn("border-t p-4", isStaff ? "border-white/10" : "border-border")}>{footer}</div>
+      )}
     </aside>
   );
 }

@@ -10,7 +10,8 @@ export const ROLE_LABEL: Record<UserRole, string> = {
   super_admin: "مدیر کل",
 };
 
-export const STAFF_ROLES: UserRole[] = ["support_agent", "dept_admin"];
+/** Roles a department can be assigned TO (mirrors backend's `STAFF_ROLES_FOR_DEPARTMENT` in `admin/router.py`) - deliberately excludes `super_admin`, who isn't scoped to any single department. Not to be confused with `lib/roles.ts`'s `STAFF_ROLES`, which is "every role that gets the staff/admin app at all". */
+export const DEPARTMENT_ASSIGNABLE_ROLES: UserRole[] = ["support_agent", "dept_admin"];
 
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   open: "باز",

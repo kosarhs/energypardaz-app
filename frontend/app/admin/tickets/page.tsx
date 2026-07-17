@@ -22,6 +22,7 @@ import { TICKET_PRIORITY_LABEL, TICKET_STATUS_BADGE, TICKET_STATUS_LABEL } from 
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 const STATUS_OPTIONS: TicketStatus[] = ["open", "in_review", "assigned", "closed"];
@@ -33,7 +34,7 @@ interface EditState {
 }
 
 export default function AdminTicketsPage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.tickets);
 
   const [tickets, setTickets] = useState<AdminTicket[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -159,13 +160,30 @@ export default function AdminTicketsPage() {
   }
 
   const hasActiveFilters = !!statusFilter || !!departmentFilter;
+  // §10: only dept_admin/super_admin "manage" tickets - support_agent is
+  // view-only here (replies still go through /support/[id], same as any
+  // other staff role). The backend already 403s a support_agent's PATCH,
+  // this just keeps the button from ever appearing in the first place.
+  const canManageTickets = me.role === "dept_admin" || me.role === "super_admin";
+  // The department filter is a no-op server-side for anyone but
+  // super_admin (GET /admin/tickets forces dept_admin/support_agent to
+  // their own department, ignoring this query param) - hiding it avoids
+  // implying a choice that wouldn't actually change anything.
+  const showDepartmentFilter = me.role === "super_admin";
 
   return (
     <AdminShell me={me} breadcrumb={<span>درخواست‌های پشتیبانی</span>}>
       <div className="flex flex-col gap-6">
         <Card className="flex flex-col gap-4">
-          <CardHeader title="فیلترها" description="درخواست‌های پشتیبانی همه کاربران را بر اساس وضعیت یا بخش فیلتر کنید." />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          <CardHeader
+            title="فیلترها"
+            description={
+              showDepartmentFilter
+                ? "درخواست‌های پشتیبانی همه کاربران را بر اساس وضعیت یا بخش فیلتر کنید."
+                : "درخواست‌های پشتیبانی بخش شما را بر اساس وضعیت فیلتر کنید."
+            }
+          />
+          <div className={`grid grid-cols-1 gap-4 ${showDepartmentFilter ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
             <div className="flex flex-col gap-1.5">
               <label className="text-body-sm font-medium text-ink-700">وضعیت</label>
               <select
@@ -181,21 +199,23 @@ export default function AdminTicketsPage() {
                 ))}
               </select>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-body-sm font-medium text-ink-700">بخش</label>
-              <select
-                value={departmentFilter}
-                onChange={(e) => setDepartmentFilter(e.target.value)}
-                className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-              >
-                <option value="">همه بخش‌ها</option>
-                {departments.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {showDepartmentFilter && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-body-sm font-medium text-ink-700">بخش</label>
+                <select
+                  value={departmentFilter}
+                  onChange={(e) => setDepartmentFilter(e.target.value)}
+                  className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                >
+                  <option value="">همه بخش‌ها</option>
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="flex items-end">
               <Button type="button" variant="outline" disabled={!hasActiveFilters} onClick={resetFilters} className="w-full gap-2">
                 <RotateCcw size={16} />
@@ -252,16 +272,18 @@ export default function AdminTicketsPage() {
                                 <MessageSquare size={14} />
                               </Button>
                             </Link>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => (isEditing ? cancelEdit() : startEdit(ticket))}
-                              className="gap-1"
-                            >
-                              {isEditing ? <X size={14} /> : <Pencil size={14} />}
-                              {isEditing ? "بستن" : "ویرایش"}
-                            </Button>
+                            {canManageTickets && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => (isEditing ? cancelEdit() : startEdit(ticket))}
+                                className="gap-1"
+                              >
+                                {isEditing ? <X size={14} /> : <Pencil size={14} />}
+                                {isEditing ? "بستن" : "ویرایش"}
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>

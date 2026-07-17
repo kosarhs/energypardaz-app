@@ -1,26 +1,42 @@
 """
 Admin endpoints - spec §7 ("Admin") and §8 ("Admin Panel").
 
-Every endpoint here requires `dept_admin` or `super_admin`. Spec §10's RBAC
-table actually draws a finer line - `dept_admin` is scoped to "manage
-tickets + agents within their department" while `super_admin` alone gets
-"full access: users, roles, pricing config, all reports" - but per explicit
-product direction this module treats the two roles as equally "admin" for
-Phase 1, with ONE narrower carve-out that still follows the table exactly:
-changing a user's `role` (i.e. RBAC itself) stays `super_admin`-only, per
-§8's own "RBAC management (super-admin only)" note. Tightening the rest of
-this per-endpoint later (e.g. restricting pricing-config to super_admin
-too) is a one-line change to `ADMIN_ROLES` usages, not a redesign.
+RBAC follows spec §10's role table literally (tightened from an earlier
+version of this module that treated `dept_admin`/`super_admin` as
+equivalent everywhere):
 
-Covers: user management (incl. department/agent assignment), department
-CRUD, ticket oversight (view/reassign/SLA for ALL tickets, not just your
-own), admin-wide transaction viewing, wallet withdrawal approve/reject,
-pricing_config edits, sales/support reports (JSON + Excel/PDF export, see
-`/export` endpoints below), and an audit trail of every mutating action
-above (`record_audit_log`, called at the end of every handler that changes
-something). NOT built here: content/FAQ management, notification
-templates, and system settings (active gateway/SMS provider, transaction
-thresholds).
+- `super_admin` - "full access: users, roles, pricing config, all
+  reports": unrestricted on every endpoint in this module.
+- `dept_admin` - "manage tickets + agents within their department": can
+  read `departments` (needed to label tickets) and can view/manage
+  `tickets`, but ONLY tickets already in (or unassigned into) their own
+  `department_id` - see `_require_ticket_department_access` below. No
+  access to user management, department CRUD, finance, pricing_config,
+  audit logs, or the sales report. DOES get the support report/export
+  (spec §8: "per-department performance report").
+- `support_agent` - "view/respond to tickets assigned to their
+  department": same department-scoped ticket visibility as `dept_admin`
+  on `GET /admin/tickets`, but the mutating `PATCH /admin/tickets/{id}`
+  is `dept_admin`/`super_admin`-only ("manage" vs. "view/respond") -
+  agents reply via the regular `POST /tickets/{id}/messages` endpoint
+  instead (tickets/router.py already allows any staff role there). No
+  access to anything else in this module.
+- Every other role (`customer`, `org_staff`, `org_approver`): 403 on all
+  of the above, per the frontend/backend split in §10.
+
+Covers: user management (incl. department/agent assignment, super_admin
+only), department CRUD (super_admin only) + read (any staff role), ticket
+oversight (view/reassign/SLA, department-scoped for dept_admin, view-only
+for support_agent, unrestricted for super_admin), admin-wide transaction
+viewing, wallet withdrawal approve/reject, pricing_config edits (all
+super_admin only - finance/pricing aren't in `dept_admin`'s §10 grant),
+sales report (super_admin only) + support report (dept_admin too),
+Excel/PDF export for both, a read-only system settings summary (active
+SMS/payment provider, feature-flag modes - super_admin only, see
+`SystemSettingsOut`'s docstring for why it's GET-only), and an audit trail
+of every mutating action above (`record_audit_log`, called at the end of
+every handler that changes something; audit log READING is super_admin
+only). NOT built here: content/FAQ management and notification templates.
 """
 
 import uuid
@@ -32,6 +48,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings as app_settings
 from app.core.deps import require_role
 from app.core.security import hash_password
 from app.db.session import get_db
@@ -59,6 +76,7 @@ from app.modules.admin.schemas import (
     PricingConfigUpdateIn,
     SalesReportOut,
     SupportReportOut,
+    SystemSettingsOut,
 )
 from app.modules.departments.models import Department
 from app.modules.notifications.models import NotificationChannel
@@ -73,9 +91,37 @@ from app.modules.wallet.service import TransactionAlreadyResolvedError, resolve_
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
+SUPER_ADMIN_ONLY = (UserRole.super_admin,)
+# `dept_admin` keeps the support (not sales) report per spec §8's
+# "per-department performance report" note - see module docstring.
 ADMIN_ROLES = (UserRole.dept_admin, UserRole.super_admin)
+# Everyone who's allowed to READ ticket/department data as staff, even
+# though `support_agent` can't mutate tickets and neither support_agent
+# nor dept_admin can mutate departments - see per-endpoint role checks.
+STAFF_ROLES = (UserRole.support_agent, UserRole.dept_admin, UserRole.super_admin)
 STAFF_ROLES_FOR_DEPARTMENT = (UserRole.support_agent, UserRole.dept_admin)
 KNOWN_RATE_KEYS = {"rate_off_peak", "rate_mid_peak", "rate_peak"}
+
+
+def _require_ticket_department_access(current_admin: User, ticket: Ticket, target_department_id: uuid.UUID | None = None) -> None:
+    """
+    `super_admin` is unrestricted. `dept_admin`/`support_agent` may only
+    touch a ticket that's already unassigned or already in their own
+    department - spec §10 ("... within their department") - and, when
+    reassigning (`target_department_id` given), may only assign INTO
+    their own department (moving a ticket to a DIFFERENT department is a
+    cross-department transfer, which stays `super_admin`-only).
+    """
+    if current_admin.role == UserRole.super_admin:
+        return
+    if current_admin.department_id is None or ticket.department_id not in (None, current_admin.department_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You can only access tickets in your own department."
+        )
+    if target_department_id is not None and target_department_id != current_admin.department_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="You can only assign tickets to your own department."
+        )
 
 
 _day_start = day_start  # local alias - kept short since used throughout this file
@@ -95,7 +141,7 @@ def list_users(
     role: UserRole | None = Query(default=None),
     is_active: bool | None = Query(default=None),
     search: str | None = Query(default=None, description="Case-insensitive partial match on phone number, username, or full name."),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[User]:
     stmt = select(User)
@@ -115,7 +161,7 @@ def list_users(
 @router.get("/users/{user_id}/activity", response_model=list[AuditLogOut])
 def get_user_activity(
     user_id: uuid.UUID,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[AuditLog]:
     """
@@ -152,7 +198,7 @@ def get_user_activity(
 def update_user(
     user_id: uuid.UUID,
     payload: AdminUserUpdateIn,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> User:
     user = db.get(User, user_id)
@@ -162,11 +208,6 @@ def update_user(
     changes: dict[str, dict[str, object]] = {}
 
     if payload.role is not None:
-        if current_admin.role != UserRole.super_admin:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only super_admin can change a user's role.",
-            )
         if payload.role != user.role:
             changes["role"] = {"old": user.role.value, "new": payload.role.value}
             user.role = payload.role
@@ -234,7 +275,11 @@ def update_user(
 
 @router.get("/departments", response_model=list[DepartmentOut])
 def list_departments(
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    # Read-only listing is open to every staff role, not just admins -
+    # `support_agent`/`dept_admin` need it to label tickets by department
+    # in `GET /admin/tickets`, even though department *management*
+    # (create/rename, right below) stays `super_admin`-only.
+    current_admin: User = Depends(require_role(*STAFF_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[Department]:
     return list(db.scalars(select(Department).order_by(Department.name)))
@@ -243,7 +288,7 @@ def list_departments(
 @router.get("/departments/{department_id}/agents", response_model=list[AdminUserOut])
 def list_department_agents(
     department_id: uuid.UUID,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[User]:
     if db.get(Department, department_id) is None:
@@ -255,7 +300,7 @@ def list_department_agents(
 @router.post("/departments", response_model=DepartmentOut, status_code=status.HTTP_201_CREATED)
 def create_department(
     payload: DepartmentCreateIn,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> Department:
     if db.scalar(select(Department).where(Department.name == payload.name)) is not None:
@@ -280,7 +325,7 @@ def create_department(
 def update_department(
     department_id: uuid.UUID,
     payload: DepartmentUpdateIn,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> Department:
     department = db.get(Department, department_id)
@@ -319,14 +364,25 @@ def update_department(
 def list_all_tickets(
     status_filter: TicketStatus | None = Query(default=None, alias="status"),
     department_id: uuid.UUID | None = Query(default=None),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*STAFF_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[Ticket]:
     stmt = select(Ticket)
     if status_filter is not None:
         stmt = stmt.where(Ticket.status == status_filter)
-    if department_id is not None:
-        stmt = stmt.where(Ticket.department_id == department_id)
+
+    if current_admin.role == UserRole.super_admin:
+        if department_id is not None:
+            stmt = stmt.where(Ticket.department_id == department_id)
+    else:
+        # `dept_admin`/`support_agent` are department-scoped per spec §10 -
+        # the `department_id` query param is ignored (not honored as an
+        # escape hatch) and their own department is forced instead. No
+        # department assigned means nothing to see yet.
+        if current_admin.department_id is None:
+            return []
+        stmt = stmt.where(Ticket.department_id == current_admin.department_id)
+
     stmt = stmt.order_by(Ticket.created_at.desc())
     return list(db.scalars(stmt))
 
@@ -335,12 +391,15 @@ def list_all_tickets(
 def update_any_ticket(
     ticket_id: uuid.UUID,
     payload: AdminTicketUpdateIn,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(UserRole.dept_admin, UserRole.super_admin)),
     db: Session = Depends(get_db),
 ) -> Ticket:
+    """`support_agent` can view tickets (above) but not mutate them - spec §10 says agents "view/respond", only `dept_admin`/`super_admin` "manage"."""
     ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id))
     if ticket is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found.")
+
+    _require_ticket_department_access(current_admin, ticket)
 
     old_status = ticket.status
     changes: dict[str, dict[str, object]] = {}
@@ -348,6 +407,7 @@ def update_any_ticket(
     if payload.department_id is not None:
         if ticket.status == TicketStatus.closed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot reassign a closed ticket.")
+        _require_ticket_department_access(current_admin, ticket, target_department_id=payload.department_id)
         department = db.get(Department, payload.department_id)
         if department is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
@@ -401,7 +461,7 @@ def list_all_transactions(
     user_id: uuid.UUID | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[PaymentTransaction]:
     stmt = select(PaymentTransaction)
@@ -459,7 +519,7 @@ def list_wallet_withdrawals(
     status_filter: WalletTransactionStatus | None = Query(
         default=WalletTransactionStatus.pending, alias="status"
     ),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[AdminWalletWithdrawalOut]:
     stmt = (
@@ -477,7 +537,7 @@ def list_wallet_withdrawals(
 @router.post("/wallet-withdrawals/{transaction_id}/approve", response_model=AdminWalletWithdrawalOut)
 def approve_withdrawal(
     transaction_id: uuid.UUID,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> AdminWalletWithdrawalOut:
     txn, wallet = _get_withdrawal_or_404(db, transaction_id)
@@ -512,7 +572,7 @@ def approve_withdrawal(
 @router.post("/wallet-withdrawals/{transaction_id}/reject", response_model=AdminWalletWithdrawalOut)
 def reject_withdrawal(
     transaction_id: uuid.UUID,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> AdminWalletWithdrawalOut:
     txn, wallet = _get_withdrawal_or_404(db, transaction_id)
@@ -541,7 +601,7 @@ def reject_withdrawal(
 
 @router.get("/pricing-config", response_model=list[PricingConfigItemOut])
 def list_pricing_config(
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[PricingConfig]:
     return list(db.scalars(select(PricingConfig).order_by(PricingConfig.key)))
@@ -550,7 +610,7 @@ def list_pricing_config(
 @router.patch("/pricing-config", response_model=list[PricingConfigItemOut])
 def update_pricing_config(
     payload: PricingConfigUpdateIn,
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[PricingConfig]:
     changes: dict[str, dict[str, object]] = {}
@@ -607,7 +667,7 @@ def list_audit_logs(
     action: str | None = Query(default=None, description="Exact match, e.g. 'user.update'."),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> list[AuditLog]:
     stmt = select(AuditLog)
@@ -625,6 +685,29 @@ def list_audit_logs(
         stmt = stmt.where(AuditLog.created_at <= _day_end(date_to))
     stmt = stmt.order_by(AuditLog.created_at.desc())
     return list(db.scalars(stmt))
+
+
+# ---------------------------------------------------------------------------
+# System settings - spec §8 "System Settings (active gateway/SMS provider,
+# transaction thresholds)", `super_admin` only. Read-only - see
+# `SystemSettingsOut`'s docstring for why there's no PATCH counterpart yet.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/settings", response_model=SystemSettingsOut)
+def get_system_settings(
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
+) -> SystemSettingsOut:
+    return SystemSettingsOut(
+        app_name=app_settings.APP_NAME,
+        environment=app_settings.ENV,
+        sms_provider=app_settings.SMS_PROVIDER or "mock",
+        payment_gateway=app_settings.PAYMENT_GATEWAY or "mock",
+        price_engine_mode=app_settings.PRICE_ENGINE_MODE,
+        bill_extraction_mode=app_settings.BILL_EXTRACTION_MODE,
+        optimizer_mode=app_settings.OPTIMIZER_MODE,
+        proforma_validity_days=app_settings.PROFORMA_VALIDITY_DAYS,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -647,7 +730,9 @@ _EXPORT_MEDIA_TYPES = {
 def sales_report(
     date_from: date | None = Query(default=None, description="Filters by when the order was PAID, not created."),
     date_to: date | None = Query(default=None),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    # Sales/revenue is financial data - stays with the rest of "finance"
+    # as `super_admin`-only, unlike the support report (see below).
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> SalesReportOut:
     return compute_sales_report(db, date_from, date_to)
@@ -658,7 +743,7 @@ def export_sales_report(
     format: ExportFormat = Query(default="xlsx"),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
     db: Session = Depends(get_db),
 ) -> Response:
     report = compute_sales_report(db, date_from, date_to)

@@ -26,6 +26,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime, formatToman } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<WalletTransaction["status"], string> = {
   pending: "در انتظار تایید",
@@ -73,6 +74,7 @@ export default function WalletPage() {
     Promise.all([getMe(token), getWallet(token), getWalletTransactions(token)])
       .then(([meRes, walletRes, txnsRes]) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
         setWallet(walletRes);
         setTransactions(txnsRes);

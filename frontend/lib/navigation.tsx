@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Receipt,
+  Settings,
   SlidersHorizontal,
   Ticket,
   Users,
@@ -13,6 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import type { SidebarNavItem } from "@/components/layout/Sidebar";
+import type { UserRole } from "@/lib/api";
+import { AdminPermission } from "@/lib/roles";
 
 /** Shared across every authenticated page's `<AppShell navItems={...} />`, so the sidebar is identical everywhere. */
 export const mainNavItems: SidebarNavItem[] = [
@@ -25,12 +28,22 @@ export const mainNavItems: SidebarNavItem[] = [
   { label: "پشتیبانی", href: "/support", icon: <LifeBuoy size={18} /> },
 ];
 
-/** Shared across every `<AdminShell />` page (`/admin/*`) - only rendered for `dept_admin`/`super_admin` users. */
-export const adminNavItems: SidebarNavItem[] = [
-  { label: "کاربران", href: "/admin/users", icon: <Users size={18} /> },
-  { label: "بخش‌ها", href: "/admin/departments", icon: <Building2 size={18} /> },
-  { label: "درخواست‌های پشتیبانی", href: "/admin/tickets", icon: <Ticket size={18} /> },
-  { label: "مالی", href: "/admin/finance", icon: <Wallet size={18} /> },
-  { label: "قیمت‌گذاری", href: "/admin/pricing", icon: <SlidersHorizontal size={18} /> },
-  { label: "گزارش‌ها", href: "/admin/reports", icon: <BarChart3 size={18} /> },
+/**
+ * Shared across every `<AdminShell />` page (`/admin/*`) - rendered for any
+ * staff role (`support_agent`/`dept_admin`/`super_admin`), but each item
+ * carries the `AdminPermission` check that decides whether THIS particular
+ * role sees it at all. `AdminShell` filters this list against the current
+ * user's role before handing it to `<Sidebar>`, so e.g. a `support_agent`
+ * never even sees "کاربران"/"مالی"/... in the menu, not just gets blocked
+ * from the page.
+ */
+export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => boolean })[] = [
+  { label: "داشبورد", href: "/admin", icon: <LayoutDashboard size={18} />, permission: AdminPermission.dashboard },
+  { label: "درخواست‌های پشتیبانی", href: "/admin/tickets", icon: <Ticket size={18} />, permission: AdminPermission.tickets },
+  { label: "کاربران", href: "/admin/users", icon: <Users size={18} />, permission: AdminPermission.users },
+  { label: "بخش‌ها", href: "/admin/departments", icon: <Building2 size={18} />, permission: AdminPermission.departments },
+  { label: "مالی", href: "/admin/finance", icon: <Wallet size={18} />, permission: AdminPermission.finance },
+  { label: "قیمت‌گذاری", href: "/admin/pricing", icon: <SlidersHorizontal size={18} />, permission: AdminPermission.pricing },
+  { label: "گزارش‌ها", href: "/admin/reports", icon: <BarChart3 size={18} />, permission: AdminPermission.reports },
+  { label: "تنظیمات سیستم", href: "/admin/settings", icon: <Settings size={18} />, permission: AdminPermission.settings },
 ];

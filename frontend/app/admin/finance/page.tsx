@@ -25,6 +25,7 @@ import { RELATED_TYPE_LABEL, TRANSACTION_STATUS_BADGE, TRANSACTION_STATUS_LABEL 
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime, formatToman } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 const WITHDRAWAL_STATUS_OPTIONS: { value: WalletTransactionStatus | ""; label: string }[] = [
@@ -35,7 +36,7 @@ const WITHDRAWAL_STATUS_OPTIONS: { value: WalletTransactionStatus | ""; label: s
 ];
 
 export default function AdminFinancePage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.finance);
 
   const [users, setUsers] = useState<AdminUser[]>([]);
 

@@ -178,7 +178,7 @@ def test_wallet_balance_reflects_successful_deposit(api: TestClient, auth_header
     assert Decimal(r.json()["wallet_balance"]) == Decimal("50000")
 
 
-def test_open_ticket_count_excludes_closed_tickets(api: TestClient, auth_headers: dict, dept_admin_headers: dict):
+def test_open_ticket_count_excludes_closed_tickets(api: TestClient, auth_headers: dict, super_admin_headers: dict):
     t1 = api.post(
         "/tickets",
         headers=auth_headers,
@@ -197,7 +197,7 @@ def test_open_ticket_count_excludes_closed_tickets(api: TestClient, auth_headers
 
     close = api.patch(
         f"/tickets/{t1.json()['id']}/status",
-        headers=dept_admin_headers,
+        headers=super_admin_headers,
         json={"status": "closed"},
     )
     assert close.status_code == 200, close.text

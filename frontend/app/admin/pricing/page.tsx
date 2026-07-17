@@ -12,6 +12,7 @@ import { PRICING_KEY_LABEL } from "@/lib/adminLabels";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime, formatToman } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 function rateOf(value: Record<string, unknown>): number | null {
@@ -20,7 +21,7 @@ function rateOf(value: Record<string, unknown>): number | null {
 }
 
 export default function AdminPricingPage() {
-  const { me, loading: guardLoading, error: guardError } = useAdminGuard();
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.pricing);
 
   const [items, setItems] = useState<PricingConfigItem[] | null>(null);
   const [loading, setLoading] = useState(true);

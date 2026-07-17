@@ -23,6 +23,7 @@ import {
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
 import { formatDate } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 import { toPersianMessage } from "@/lib/errors";
 
 interface EditState {
@@ -62,6 +63,7 @@ export default function BillsPage() {
     Promise.all([getMe(token), getBills(token)])
       .then(([meRes, billsRes]) => {
         if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
         setMe(meRes);
         setBills(billsRes);
       })

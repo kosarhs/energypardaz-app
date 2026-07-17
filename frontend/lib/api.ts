@@ -70,6 +70,7 @@ export interface Me {
   company_name: string | null;
   role: UserRole;
   organization_id: string | null;
+  department_id: string | null;
   is_active: boolean;
   has_password: boolean;
   created_at: string;
@@ -719,4 +720,19 @@ export async function fetchReportExportBlob(
     throw new ApiError(response.status, `Request failed with status ${response.status}`);
   }
   return response.blob();
+}
+
+export interface SystemSettings {
+  app_name: string;
+  environment: string;
+  sms_provider: string;
+  payment_gateway: string;
+  price_engine_mode: string;
+  bill_extraction_mode: string;
+  optimizer_mode: string;
+  proforma_validity_days: number;
+}
+
+export function getSystemSettings(accessToken: string): Promise<SystemSettings> {
+  return authGet("/admin/settings", accessToken);
 }

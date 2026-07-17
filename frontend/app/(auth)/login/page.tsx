@@ -8,9 +8,10 @@ import { AuthShell } from "@/components/layout/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Tabs } from "@/components/ui/Tabs";
-import { ApiError, getMe, loginWithPassword, requestOtp, verifyOtp } from "@/lib/api";
+import { ApiError, getMe, loginWithPassword, requestOtp, verifyOtp, type UserRole } from "@/lib/api";
 import { saveTokens } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
+import { homeRouteForRole } from "@/lib/roles";
 
 type Tab = "otp" | "password";
 
@@ -18,8 +19,19 @@ export default function LoginPage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("otp");
 
-  function afterLogin(accessToken: string, refreshToken: string, hasPassword: boolean) {
+  /**
+   * The one place every login path (OTP or password) converges - decides
+   * where to send the user next. A staff role always goes to `/admin`
+   * regardless of `hasPassword` (spec §10's staff branch has nothing to
+   * do with `/set-password`, which is a customer-only onboarding nudge);
+   * everyone else follows the existing has-password branch.
+   */
+  function afterLogin(accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) {
     saveTokens(accessToken, refreshToken);
+    if (homeRouteForRole(role) === "/admin") {
+      router.push("/admin");
+      return;
+    }
     router.push(hasPassword ? "/dashboard" : "/set-password");
   }
 
@@ -56,7 +68,7 @@ function ErrorText({ message }: { message: string | null }) {
 function OtpLoginForm({
   onLoggedIn,
 }: {
-  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean) => void;
+  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) => void;
 }) {
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -97,7 +109,7 @@ function OtpLoginForm({
     try {
       const tokens = await verifyOtp(phoneNumber.trim(), code.trim());
       const me = await getMe(tokens.access_token);
-      onLoggedIn(tokens.access_token, tokens.refresh_token, me.has_password);
+      onLoggedIn(tokens.access_token, tokens.refresh_token, me.has_password, me.role);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
@@ -161,7 +173,7 @@ function OtpLoginForm({
 function PasswordLoginForm({
   onLoggedIn,
 }: {
-  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean) => void;
+  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) => void;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -180,7 +192,11 @@ function PasswordLoginForm({
     setLoading(true);
     try {
       const tokens = await loginWithPassword(username.trim(), password);
-      onLoggedIn(tokens.access_token, tokens.refresh_token, true);
+      // Password login is only reachable once a user already has a
+      // password set, but role branching still requires knowing WHO just
+      // logged in - one extra call, same as the OTP path above.
+      const me = await getMe(tokens.access_token);
+      onLoggedIn(tokens.access_token, tokens.refresh_token, true, me.role);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
