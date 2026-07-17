@@ -8,6 +8,7 @@
 
 const KNOWN_MESSAGES: Record<string, string> = {
   "Invalid or expired verification code.": "کد وارد شده اشتباه یا منقضی شده است.",
+  "Invalid or expired reset code.": "کد بازیابی اشتباه یا منقضی شده است.",
   "Invalid username or password.": "نام کاربری یا رمز عبور اشتباه است.",
   "This account has been deactivated.": "این حساب کاربری غیرفعال شده است.",
   "Too many requests. Please wait a bit before trying again.":

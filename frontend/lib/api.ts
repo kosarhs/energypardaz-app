@@ -104,6 +104,20 @@ export function logout(refreshToken: string): Promise<{ message: string }> {
   });
 }
 
+export function requestPasswordReset(phoneNumber: string): Promise<{ message: string }> {
+  return request("/auth/password/forgot", {
+    method: "POST",
+    body: JSON.stringify({ phone_number: phoneNumber }),
+  });
+}
+
+export function resetPassword(phoneNumber: string, code: string, newPassword: string): Promise<{ message: string }> {
+  return request("/auth/password/reset", {
+    method: "POST",
+    body: JSON.stringify({ phone_number: phoneNumber, code, new_password: newPassword }),
+  });
+}
+
 export function getMe(accessToken: string): Promise<Me> {
   return request("/users/me", {
     headers: { Authorization: `Bearer ${accessToken}` },

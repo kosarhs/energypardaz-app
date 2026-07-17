@@ -1,8 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
+import { AuthShell } from "@/components/layout/AuthShell";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { ApiError, getMe, setPassword, updateMe } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
@@ -41,7 +44,7 @@ export default function SetPasswordPage() {
       .catch(() => router.replace("/login"));
   }, [router]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -78,70 +81,49 @@ export default function SetPasswordPage() {
 
   if (checking) {
     return (
-      <main dir="rtl" className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-gray-500">در حال بارگذاری...</p>
+      <main className="flex min-h-screen items-center justify-center">
+        <p className="text-body text-ink-500">در حال بارگذاری...</p>
       </main>
     );
   }
 
   return (
-    <main dir="rtl" className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm">
-        <h1 className="mb-2 text-center text-2xl font-bold text-blue-700">ساخت نام کاربری و رمز عبور</h1>
-        <p className="mb-6 text-center text-sm text-gray-500">
-          با تنظیم این دو مورد، دفعات بعد می‌توانید بدون کد تایید و فقط با نام کاربری و رمز عبور وارد شوید.
-        </p>
+    <AuthShell
+      title="ساخت نام کاربری و رمز عبور"
+      description="با تنظیم این دو مورد، دفعات بعد می‌توانید بدون کد تایید و فقط با نام کاربری و رمز عبور وارد شوید."
+    >
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <Input
+          label="نام کاربری"
+          type="text"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="مثلاً: ali_rezaei"
+        />
+        <Input
+          label="رمز عبور"
+          type="password"
+          value={password}
+          onChange={(e) => setPasswordValue(e.target.value)}
+          placeholder="حداقل ۸ کاراکتر"
+        />
+        <Input
+          label="تکرار رمز عبور"
+          type="password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+        />
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-sm text-gray-700">نام کاربری</label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="مثلاً: ali_rezaei"
-              className="w-full rounded-lg border border-gray-300 p-2 text-right focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm text-gray-700">رمز عبور</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPasswordValue(e.target.value)}
-              placeholder="حداقل ۸ کاراکتر"
-              className="w-full rounded-lg border border-gray-300 p-2 text-right focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm text-gray-700">تکرار رمز عبور</label>
-            <input
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full rounded-lg border border-gray-300 p-2 text-right focus:border-blue-500 focus:outline-none"
-            />
-          </div>
+        {error && <p className="text-body-sm text-danger">{error}</p>}
 
-          {error && <p className="text-sm text-red-600">{error}</p>}
+        <Button type="submit" disabled={loading} className="w-full">
+          {loading ? "در حال ذخیره..." : "ذخیره و ادامه"}
+        </Button>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-blue-600 py-2 font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
-          >
-            {loading ? "در حال ذخیره..." : "ذخیره و ادامه"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => router.push("/dashboard")}
-            className="w-full rounded-lg py-2 text-sm text-gray-500 hover:text-gray-700"
-          >
-            فعلاً رد شو
-          </button>
-        </form>
-      </div>
-    </main>
+        <Button type="button" variant="ghost" className="w-full" onClick={() => router.push("/dashboard")}>
+          فعلاً رد شو
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

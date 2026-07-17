@@ -1,8 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 
+import { AuthShell } from "@/components/layout/AuthShell";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Tabs } from "@/components/ui/Tabs";
 import { ApiError, getMe, loginWithPassword, requestOtp, verifyOtp } from "@/lib/api";
 import { saveTokens } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
@@ -13,61 +18,39 @@ export default function LoginPage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("otp");
 
-  async function afterLogin(accessToken: string, refreshToken: string, hasPassword: boolean) {
+  function afterLogin(accessToken: string, refreshToken: string, hasPassword: boolean) {
     saveTokens(accessToken, refreshToken);
     router.push(hasPassword ? "/dashboard" : "/set-password");
   }
 
   return (
-    <main dir="rtl" className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm">
-        <h1 className="mb-6 text-center text-2xl font-bold text-blue-700">ورود به حساب کاربری</h1>
-
-        <div className="mb-6 flex rounded-lg bg-gray-100 p-1">
-          <button
-            type="button"
-            onClick={() => setTab("otp")}
-            className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${
-              tab === "otp" ? "bg-blue-600 text-white" : "text-gray-600 hover:text-gray-800"
-            }`}
-          >
-            ورود با کد یکبار مصرف
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("password")}
-            className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${
-              tab === "password" ? "bg-blue-600 text-white" : "text-gray-600 hover:text-gray-800"
-            }`}
-          >
-            ورود با رمز عبور
-          </button>
-        </div>
-
-        {tab === "otp" ? <OtpLoginForm onLoggedIn={afterLogin} /> : <PasswordLoginForm onLoggedIn={afterLogin} />}
-      </div>
-    </main>
-  );
-}
-
-function InputField({
-  label,
-  ...props
-}: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <div>
-      <label className="mb-1 block text-sm text-gray-700">{label}</label>
-      <input
-        {...props}
-        className="w-full rounded-lg border border-gray-300 p-2 text-right focus:border-blue-500 focus:outline-none"
+    <AuthShell
+      title="ورود به حساب کاربری"
+      description="برای ادامه، یکی از روش‌های زیر را انتخاب کنید."
+      footer={
+        <>
+          حساب کاربری ندارید؟ کافی است با شماره موبایل خود کد یکبار مصرف دریافت کنید؛ حساب شما به‌صورت خودکار ساخته
+          می‌شود.
+        </>
+      }
+    >
+      <Tabs
+        value={tab}
+        onChange={(id) => setTab(id as Tab)}
+        items={[
+          { id: "otp", label: "ورود با کد یکبار مصرف" },
+          { id: "password", label: "ورود با نام کاربری و رمز عبور" },
+        ]}
       />
-    </div>
+
+      {tab === "otp" ? <OtpLoginForm onLoggedIn={afterLogin} /> : <PasswordLoginForm onLoggedIn={afterLogin} />}
+    </AuthShell>
   );
 }
 
 function ErrorText({ message }: { message: string | null }) {
   if (!message) return null;
-  return <p className="text-sm text-red-600">{message}</p>;
+  return <p className="text-body-sm text-danger">{message}</p>;
 }
 
 function OtpLoginForm({
@@ -81,7 +64,7 @@ function OtpLoginForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSendCode(e: React.FormEvent) {
+  async function handleSendCode(e: FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -101,7 +84,7 @@ function OtpLoginForm({
     }
   }
 
-  async function handleVerify(e: React.FormEvent) {
+  async function handleVerify(e: FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -124,8 +107,8 @@ function OtpLoginForm({
 
   if (step === "phone") {
     return (
-      <form onSubmit={handleSendCode} className="space-y-4">
-        <InputField
+      <form onSubmit={handleSendCode} className="flex flex-col gap-4">
+        <Input
           label="شماره موبایل"
           type="tel"
           inputMode="tel"
@@ -134,23 +117,19 @@ function OtpLoginForm({
           onChange={(e) => setPhoneNumber(e.target.value)}
         />
         <ErrorText message={error} />
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full rounded-lg bg-blue-600 py-2 font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
-        >
+        <Button type="submit" disabled={loading} className="w-full">
           {loading ? "در حال ارسال..." : "ارسال کد تایید"}
-        </button>
+        </Button>
       </form>
     );
   }
 
   return (
-    <form onSubmit={handleVerify} className="space-y-4">
-      <p className="text-sm text-gray-500">
-        کد تایید به شماره <span className="font-medium text-gray-700">{phoneNumber}</span> ارسال شد.
+    <form onSubmit={handleVerify} className="flex flex-col gap-4">
+      <p className="text-body-sm text-ink-500">
+        کد تایید به شماره <span className="font-medium text-ink-700">{phoneNumber}</span> ارسال شد.
       </p>
-      <InputField
+      <Input
         label="کد تایید"
         type="text"
         inputMode="numeric"
@@ -160,24 +139,21 @@ function OtpLoginForm({
         autoFocus
       />
       <ErrorText message={error} />
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full rounded-lg bg-blue-600 py-2 font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
-      >
+      <Button type="submit" disabled={loading} className="w-full">
         {loading ? "در حال بررسی..." : "تایید و ورود"}
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        className="w-full"
         onClick={() => {
           setStep("phone");
           setCode("");
           setError(null);
         }}
-        className="w-full text-sm text-gray-500 hover:text-gray-700"
       >
         تغییر شماره موبایل
-      </button>
+      </Button>
     </form>
   );
 }
@@ -192,7 +168,7 @@ function PasswordLoginForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -213,28 +189,21 @@ function PasswordLoginForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <InputField
-        label="نام کاربری"
-        type="text"
-        value={username}
-        onChange={(e) => setUsername(e.target.value)}
-      />
-      <InputField
-        label="رمز عبور"
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <Input label="نام کاربری" type="text" value={username} onChange={(e) => setUsername(e.target.value)} />
+      <Input label="رمز عبور" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+
+      <div className="flex justify-end">
+        <Link href="/forgot-password" className="text-body-sm font-medium text-primary hover:text-primary-dark">
+          رمز عبور را فراموش کرده‌اید؟
+        </Link>
+      </div>
+
       <ErrorText message={error} />
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full rounded-lg bg-blue-600 py-2 font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
-      >
+      <Button type="submit" disabled={loading} className="w-full">
         {loading ? "در حال ورود..." : "ورود"}
-      </button>
-      <p className="text-center text-xs text-gray-400">
+      </Button>
+      <p className="text-center text-caption text-ink-500">
         اگر هنوز نام کاربری و رمز عبور نساخته‌اید، از «ورود با کد یکبار مصرف» استفاده کنید.
       </p>
     </form>
