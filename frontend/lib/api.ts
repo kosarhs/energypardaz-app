@@ -149,3 +149,94 @@ export function setPassword(
     }),
   });
 }
+
+function authGet<T>(path: string, accessToken: string): Promise<T> {
+  return request(path, { headers: { Authorization: `Bearer ${accessToken}` } });
+}
+
+export interface DashboardSummary {
+  monthly_savings: string;
+  cumulative_savings: string;
+  wallet_balance: string;
+  open_ticket_count: number;
+}
+
+export interface ConsumptionHistoryPoint {
+  period: string; // "YYYY-MM"
+  off_peak_kwh: string;
+  mid_peak_kwh: string;
+  peak_kwh: string;
+  total_kwh: string;
+}
+
+export interface PaymentHistoryPoint {
+  period: string; // "YYYY-MM"
+  total_amount: string;
+}
+
+export function getDashboardSummary(accessToken: string): Promise<DashboardSummary> {
+  return authGet("/dashboard/summary", accessToken);
+}
+
+export function getConsumptionHistory(accessToken: string, months = 6): Promise<ConsumptionHistoryPoint[]> {
+  return authGet(`/dashboard/consumption-history?months=${months}`, accessToken);
+}
+
+export function getPaymentHistory(accessToken: string, months = 6): Promise<PaymentHistoryPoint[]> {
+  return authGet(`/dashboard/payment-history?months=${months}`, accessToken);
+}
+
+export type PaymentTransactionStatus = "pending" | "success" | "failed";
+
+export interface PaymentTransaction {
+  id: string;
+  related_type: "wallet_topup" | "order_payment";
+  related_id: string;
+  amount: string;
+  gateway: string;
+  gateway_ref: string;
+  status: PaymentTransactionStatus;
+  created_at: string;
+}
+
+export function getTransactions(accessToken: string): Promise<PaymentTransaction[]> {
+  return authGet("/transactions", accessToken);
+}
+
+export type InvoiceStatus = "open" | "closed" | "cancelled";
+
+export interface Invoice {
+  id: string;
+  order_id: string | null;
+  type: "proforma" | "final";
+  number: string;
+  amount: string;
+  status: InvoiceStatus;
+  pdf_url: string | null;
+  valid_until: string | null;
+  created_at: string;
+}
+
+export function getInvoices(accessToken: string): Promise<Invoice[]> {
+  return authGet("/invoices", accessToken);
+}
+
+/**
+ * The PDF endpoint returns raw binary (not JSON), so this bypasses the
+ * generic `request()` helper (which always calls `response.json()`) and
+ * fetches directly instead.
+ */
+export async function fetchInvoicePdfBlob(accessToken: string, invoiceId: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/invoices/${invoiceId}/pdf`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    throw new ApiError(0, "Network error");
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Request failed with status ${response.status}`);
+  }
+  return response.blob();
+}
