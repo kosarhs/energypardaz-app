@@ -1,0 +1,56 @@
+import type { BadgeVariant } from "@/components/ui/Badge";
+import type { PaymentTransactionStatus, TicketPriority, TicketStatus, UserRole } from "@/lib/api";
+
+export const ROLE_LABEL: Record<UserRole, string> = {
+  customer: "مشتری",
+  org_staff: "کارمند سازمان",
+  org_approver: "تاییدکننده سازمان",
+  support_agent: "کارشناس پشتیبانی",
+  dept_admin: "مدیر بخش",
+  super_admin: "مدیر کل",
+};
+
+export const STAFF_ROLES: UserRole[] = ["support_agent", "dept_admin"];
+
+export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
+  open: "باز",
+  in_review: "در حال بررسی",
+  assigned: "ارجاع‌شده",
+  closed: "بسته‌شده",
+};
+
+export const TICKET_STATUS_BADGE: Record<TicketStatus, BadgeVariant> = {
+  open: "warning",
+  in_review: "primary",
+  assigned: "primary",
+  closed: "neutral",
+};
+
+export const TICKET_PRIORITY_LABEL: Record<TicketPriority, string> = {
+  normal: "عادی",
+  urgent: "فوری",
+};
+
+export const TRANSACTION_STATUS_LABEL: Record<PaymentTransactionStatus, string> = {
+  pending: "در انتظار",
+  success: "موفق",
+  failed: "ناموفق",
+};
+
+export const TRANSACTION_STATUS_BADGE: Record<PaymentTransactionStatus, BadgeVariant> = {
+  pending: "warning",
+  success: "success",
+  failed: "danger",
+};
+
+export const RELATED_TYPE_LABEL: Record<"wallet_topup" | "order_payment", string> = {
+  wallet_topup: "شارژ کیف پول",
+  order_payment: "پرداخت سفارش",
+};
+
+/** Persian labels for the three known `pricing_config` keys - any other key falls back to showing the raw key. */
+export const PRICING_KEY_LABEL: Record<string, string> = {
+  rate_off_peak: "نرخ ساعات کم‌مصرف (Off-Peak)",
+  rate_mid_peak: "نرخ ساعات میان‌مصرف (Mid-Peak)",
+  rate_peak: "نرخ ساعات پرمصرف (Peak)",
+};

@@ -68,7 +68,7 @@ export interface Me {
   national_id_or_reg: string | null;
   full_name: string | null;
   company_name: string | null;
-  role: string;
+  role: UserRole;
   organization_id: string | null;
   is_active: boolean;
   has_password: boolean;
@@ -467,4 +467,256 @@ export function addTicketMessage(
   message: string
 ): Promise<TicketMessage> {
   return authSend(`/tickets/${ticketId}/messages`, accessToken, "POST", { message });
+}
+
+export type UserRole = "customer" | "org_staff" | "org_approver" | "support_agent" | "dept_admin" | "super_admin";
+
+export interface AdminUser {
+  id: string;
+  phone_number: string;
+  username: string | null;
+  national_id_or_reg: string | null;
+  full_name: string | null;
+  company_name: string | null;
+  role: UserRole;
+  department_id: string | null;
+  is_active: boolean;
+  has_password: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getAdminUsers(
+  accessToken: string,
+  filters?: { role?: UserRole; is_active?: boolean; search?: string }
+): Promise<AdminUser[]> {
+  const params = new URLSearchParams();
+  if (filters?.role) params.set("role", filters.role);
+  if (filters?.is_active !== undefined) params.set("is_active", String(filters.is_active));
+  if (filters?.search) params.set("search", filters.search);
+  const query = params.toString();
+  return authGet(`/admin/users${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function updateAdminUser(
+  accessToken: string,
+  userId: string,
+  payload: Partial<{
+    full_name: string;
+    company_name: string;
+    national_id_or_reg: string;
+    is_active: boolean;
+    role: UserRole;
+    department_id: string | null;
+    new_password: string;
+  }>
+): Promise<AdminUser> {
+  return authSend(`/admin/users/${userId}`, accessToken, "PATCH", payload);
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export function getDepartments(accessToken: string): Promise<Department[]> {
+  return authGet("/admin/departments", accessToken);
+}
+
+export function createDepartment(accessToken: string, name: string): Promise<Department> {
+  return authSend("/admin/departments", accessToken, "POST", { name });
+}
+
+export function updateDepartment(accessToken: string, departmentId: string, name: string): Promise<Department> {
+  return authSend(`/admin/departments/${departmentId}`, accessToken, "PATCH", { name });
+}
+
+export interface AdminTicket {
+  id: string;
+  user_id: string;
+  department_id: string | null;
+  category: string;
+  priority: TicketPriority;
+  status: TicketStatus;
+  subject: string;
+  sla_due_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getAdminTickets(
+  accessToken: string,
+  filters?: { status?: TicketStatus; department_id?: string }
+): Promise<AdminTicket[]> {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.department_id) params.set("department_id", filters.department_id);
+  const query = params.toString();
+  return authGet(`/admin/tickets${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function updateAdminTicket(
+  accessToken: string,
+  ticketId: string,
+  payload: Partial<{ status: TicketStatus; priority: TicketPriority; department_id: string; sla_due_at: string | null }>
+): Promise<AdminTicket> {
+  return authSend(`/admin/tickets/${ticketId}`, accessToken, "PATCH", payload);
+}
+
+export interface AdminTransaction {
+  id: string;
+  user_id: string;
+  related_type: "wallet_topup" | "order_payment";
+  related_id: string;
+  amount: string;
+  gateway: string;
+  gateway_ref: string;
+  status: PaymentTransactionStatus;
+  created_at: string;
+}
+
+export function getAdminTransactions(
+  accessToken: string,
+  filters?: { status?: PaymentTransactionStatus; gateway?: string; user_id?: string; date_from?: string; date_to?: string }
+): Promise<AdminTransaction[]> {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.gateway) params.set("gateway", filters.gateway);
+  if (filters?.user_id) params.set("user_id", filters.user_id);
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  const query = params.toString();
+  return authGet(`/admin/transactions${query ? `?${query}` : ""}`, accessToken);
+}
+
+export interface AdminWalletWithdrawal {
+  id: string;
+  wallet_id: string;
+  user_id: string;
+  amount: string;
+  status: WalletTransactionStatus;
+  created_at: string;
+}
+
+export function getWalletWithdrawals(
+  accessToken: string,
+  status?: WalletTransactionStatus
+): Promise<AdminWalletWithdrawal[]> {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  const query = params.toString();
+  return authGet(`/admin/wallet-withdrawals${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function approveWithdrawal(accessToken: string, transactionId: string): Promise<AdminWalletWithdrawal> {
+  return authSend(`/admin/wallet-withdrawals/${transactionId}/approve`, accessToken, "POST");
+}
+
+export function rejectWithdrawal(accessToken: string, transactionId: string): Promise<AdminWalletWithdrawal> {
+  return authSend(`/admin/wallet-withdrawals/${transactionId}/reject`, accessToken, "POST");
+}
+
+export interface PricingConfigItem {
+  key: string;
+  value: Record<string, unknown>;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export function getPricingConfig(accessToken: string): Promise<PricingConfigItem[]> {
+  return authGet("/admin/pricing-config", accessToken);
+}
+
+export function updatePricingConfig(
+  accessToken: string,
+  updates: Record<string, Record<string, unknown>>
+): Promise<PricingConfigItem[]> {
+  return authSend("/admin/pricing-config", accessToken, "PATCH", { updates });
+}
+
+export interface ReportPeriod {
+  date_from: string | null;
+  date_to: string | null;
+}
+
+export interface SalesReport {
+  period: ReportPeriod;
+  paid_order_count: number;
+  total_revenue: string;
+  average_order_value: string;
+  consumption: {
+    off_peak_kwh: string;
+    mid_peak_kwh: string;
+    peak_kwh: string;
+    total_kwh: string;
+  };
+}
+
+export interface SupportDepartmentBreakdown {
+  department_id: string | null;
+  department_name: string;
+  ticket_count: number;
+}
+
+export interface SupportReport {
+  period: ReportPeriod;
+  total_tickets: number;
+  open_tickets: number;
+  closed_tickets: number;
+  overdue_tickets: number;
+  average_resolution_hours: number | null;
+  by_department: SupportDepartmentBreakdown[];
+}
+
+export function getSalesReport(
+  accessToken: string,
+  filters?: { date_from?: string; date_to?: string }
+): Promise<SalesReport> {
+  const params = new URLSearchParams();
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  const query = params.toString();
+  return authGet(`/admin/reports/sales${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function getSupportReport(
+  accessToken: string,
+  filters?: { date_from?: string; date_to?: string }
+): Promise<SupportReport> {
+  const params = new URLSearchParams();
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  const query = params.toString();
+  return authGet(`/admin/reports/support${query ? `?${query}` : ""}`, accessToken);
+}
+
+/**
+ * Excel/PDF report exports return raw binary, so - like
+ * `fetchInvoicePdfBlob` above - this bypasses the generic `request()`
+ * helper and fetches directly instead.
+ */
+export async function fetchReportExportBlob(
+  accessToken: string,
+  reportType: "sales" | "support",
+  format: "xlsx" | "pdf",
+  filters?: { date_from?: string; date_to?: string }
+): Promise<Blob> {
+  const params = new URLSearchParams({ format });
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/admin/reports/${reportType}/export?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    throw new ApiError(0, "Network error");
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Request failed with status ${response.status}`);
+  }
+  return response.blob();
 }

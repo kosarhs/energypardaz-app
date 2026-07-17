@@ -32,6 +32,15 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "Provide either order_id (to invoice an existing order) or amount (for a manual proforma).":
     "یک سفارش را انتخاب کنید یا مبلغ دلخواه را وارد کنید.",
   "Ticket not found.": "درخواست پشتیبانی یافت نشد.",
+  "You do not have permission to perform this action.": "شما اجازه انجام این عملیات را ندارید.",
+  "User not found.": "کاربر مورد نظر یافت نشد.",
+  "Only super_admin can change a user's role.": "فقط مدیر کل می‌تواند نقش کاربر را تغییر دهد.",
+  "department_id can only be set for support_agent or dept_admin users.":
+    "بخش فقط برای کارشناسان پشتیبانی یا مدیران بخش قابل تنظیم است.",
+  "Department not found.": "بخش مورد نظر یافت نشد.",
+  "A department with this name already exists.": "بخشی با این نام از قبل وجود دارد.",
+  "Cannot reassign a closed ticket.": "امکان ارجاع مجدد درخواست بسته‌شده وجود ندارد.",
+  "Wallet withdrawal not found.": "درخواست برداشت یافت نشد.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";
