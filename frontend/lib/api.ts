@@ -154,6 +154,14 @@ function authGet<T>(path: string, accessToken: string): Promise<T> {
   return request(path, { headers: { Authorization: `Bearer ${accessToken}` } });
 }
 
+function authSend<T>(path: string, accessToken: string, method: string, body?: unknown): Promise<T> {
+  return request(path, {
+    method,
+    headers: { Authorization: `Bearer ${accessToken}` },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
 export interface DashboardSummary {
   monthly_savings: string;
   cumulative_savings: string;
@@ -239,4 +247,109 @@ export async function fetchInvoicePdfBlob(accessToken: string, invoiceId: string
     throw new ApiError(response.status, `Request failed with status ${response.status}`);
   }
   return response.blob();
+}
+
+export interface Bill {
+  id: string;
+  label: string;
+  subscription_id: string;
+  meter_number: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export function getBills(accessToken: string): Promise<Bill[]> {
+  return authGet("/bills", accessToken);
+}
+
+export function createBill(
+  accessToken: string,
+  payload: { label: string; subscription_id: string; meter_number?: string | null }
+): Promise<Bill> {
+  return authSend("/bills", accessToken, "POST", payload);
+}
+
+export function updateBill(
+  accessToken: string,
+  billId: string,
+  payload: Partial<{ label: string; subscription_id: string; meter_number: string | null; is_active: boolean }>
+): Promise<Bill> {
+  return authSend(`/bills/${billId}`, accessToken, "PATCH", payload);
+}
+
+export function deleteBill(accessToken: string, billId: string): Promise<{ message: string }> {
+  return authSend(`/bills/${billId}`, accessToken, "DELETE");
+}
+
+export interface PricingBreakdownItem {
+  kwh: number;
+  rate: number;
+  subtotal: number;
+}
+
+export interface PricingBreakdown {
+  off_peak: PricingBreakdownItem;
+  mid_peak: PricingBreakdownItem;
+  peak: PricingBreakdownItem;
+  total: number;
+}
+
+export interface PurchaseQuote {
+  total_price: string;
+  pricing_breakdown: PricingBreakdown;
+}
+
+export function getPurchaseQuote(
+  accessToken: string,
+  payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string }
+): Promise<PurchaseQuote> {
+  return authSend("/purchase/quote", accessToken, "POST", payload);
+}
+
+export type OrderStatus = "draft" | "pending_payment" | "paid" | "failed" | "cancelled";
+
+export interface Order {
+  id: string;
+  bill_id: string | null;
+  off_peak_kwh: string;
+  mid_peak_kwh: string;
+  peak_kwh: string;
+  period_start: string;
+  period_end: string;
+  total_price: string;
+  pricing_breakdown: PricingBreakdown;
+  status: OrderStatus;
+  paid_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function createOrder(
+  accessToken: string,
+  payload: {
+    bill_id?: string | null;
+    off_peak_kwh: string;
+    mid_peak_kwh: string;
+    peak_kwh: string;
+    period_start: string;
+    period_end: string;
+  }
+): Promise<Order> {
+  return authSend("/purchase/orders", accessToken, "POST", payload);
+}
+
+export function getOrders(accessToken: string): Promise<Order[]> {
+  return authGet("/purchase/orders", accessToken);
+}
+
+export function payOrder(accessToken: string, orderId: string): Promise<{ redirect_url: string; message: string }> {
+  return authSend(`/purchase/orders/${orderId}/pay`, accessToken, "POST");
+}
+
+export function mockConfirmPayment(
+  accessToken: string,
+  orderId: string,
+  status: "paid" | "failed"
+): Promise<Order> {
+  return authSend(`/purchase/orders/${orderId}/mock-confirm-payment`, accessToken, "POST", { status });
 }

@@ -3,17 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import {
-  LayoutDashboard,
-  LifeBuoy,
-  LogOut,
-  PiggyBank,
-  Receipt,
-  Ticket as TicketIcon,
-  TrendingUp,
-  Wallet as WalletIcon,
-  Zap,
-} from "lucide-react";
+import { LogOut, PiggyBank, Receipt, Ticket as TicketIcon, TrendingUp, Wallet as WalletIcon } from "lucide-react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
@@ -39,13 +29,7 @@ import {
 } from "@/lib/api";
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
 import { formatDate, formatDateTime, formatMonthShort, formatNumber, formatToman } from "@/lib/format";
-
-const navItems = [
-  { label: "داشبورد", href: "/dashboard", icon: <LayoutDashboard size={18} /> },
-  { label: "خرید برق", href: "/purchase", icon: <Zap size={18} /> },
-  { label: "امور مالی", href: "/finance", icon: <WalletIcon size={18} /> },
-  { label: "پشتیبانی", href: "/support", icon: <LifeBuoy size={18} /> },
-];
+import { mainNavItems } from "@/lib/navigation";
 
 const TRANSACTION_TYPE_LABEL: Record<string, string> = {
   wallet_topup: "واریز کیف پول",
@@ -213,7 +197,7 @@ export default function DashboardPage() {
 
   return (
     <AppShell
-      navItems={navItems}
+      navItems={mainNavItems}
       breadcrumb={<span>داشبورد</span>}
       sidebarFooter={
         <div className="flex flex-col gap-3">

@@ -19,6 +19,13 @@ const KNOWN_MESSAGES: Record<string, string> = {
     "شماره موبایل باید بین ۱۰ تا ۱۵ رقم باشد (می‌تواند با + شروع شود).",
   "Not authenticated.": "برای این کار باید وارد حساب کاربری شوید.",
   "User not found or inactive.": "کاربر یافت نشد یا این حساب غیرفعال است.",
+  "Bill not found.": "قبض مورد نظر یافت نشد.",
+  "Order not found.": "سفارش مورد نظر یافت نشد.",
+  "At least one of off_peak_kwh, mid_peak_kwh, or peak_kwh must be greater than zero.":
+    "حداقل یکی از مقادیر مصرف باید بزرگ‌تر از صفر باشد.",
+  "period_end cannot be before period_start.": "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.",
+  "Pricing configuration is missing. Please contact support.": "پیکربندی قیمت‌گذاری یافت نشد. با پشتیبانی تماس بگیرید.",
+  "This field cannot be empty.": "این فیلد نمی‌تواند خالی باشد.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";
