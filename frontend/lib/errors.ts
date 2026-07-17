@@ -26,6 +26,11 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "period_end cannot be before period_start.": "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.",
   "Pricing configuration is missing. Please contact support.": "پیکربندی قیمت‌گذاری یافت نشد. با پشتیبانی تماس بگیرید.",
   "This field cannot be empty.": "این فیلد نمی‌تواند خالی باشد.",
+  "Withdrawal amount exceeds available wallet balance.": "مبلغ برداشت بیشتر از موجودی کیف پول است.",
+  "Wallet transaction not found.": "تراکنش کیف پول یافت نشد.",
+  "Invoice not found.": "فاکتور مورد نظر یافت نشد.",
+  "Provide either order_id (to invoice an existing order) or amount (for a manual proforma).":
+    "یک سفارش را انتخاب کنید یا مبلغ دلخواه را وارد کنید.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";

@@ -207,8 +207,16 @@ export interface PaymentTransaction {
   created_at: string;
 }
 
-export function getTransactions(accessToken: string): Promise<PaymentTransaction[]> {
-  return authGet("/transactions", accessToken);
+export function getTransactions(
+  accessToken: string,
+  filters?: { status?: PaymentTransactionStatus; date_from?: string; date_to?: string }
+): Promise<PaymentTransaction[]> {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.date_from) params.set("date_from", filters.date_from);
+  if (filters?.date_to) params.set("date_to", filters.date_to);
+  const query = params.toString();
+  return authGet(`/transactions${query ? `?${query}` : ""}`, accessToken);
 }
 
 export type InvoiceStatus = "open" | "closed" | "cancelled";
@@ -227,6 +235,13 @@ export interface Invoice {
 
 export function getInvoices(accessToken: string): Promise<Invoice[]> {
   return authGet("/invoices", accessToken);
+}
+
+export function createProformaInvoice(
+  accessToken: string,
+  payload: { order_id?: string } | { amount: string }
+): Promise<Invoice> {
+  return authSend("/invoices/proforma", accessToken, "POST", payload);
 }
 
 /**
@@ -352,4 +367,52 @@ export function mockConfirmPayment(
   status: "paid" | "failed"
 ): Promise<Order> {
   return authSend(`/purchase/orders/${orderId}/mock-confirm-payment`, accessToken, "POST", { status });
+}
+
+export type WalletTransactionType = "deposit" | "withdraw";
+export type WalletTransactionStatus = "pending" | "success" | "failed";
+
+export interface Wallet {
+  id: string;
+  balance: string;
+  updated_at: string;
+}
+
+export interface WalletTransaction {
+  id: string;
+  type: WalletTransactionType;
+  amount: string;
+  status: WalletTransactionStatus;
+  gateway_ref: string | null;
+  created_at: string;
+}
+
+export function getWallet(accessToken: string): Promise<Wallet> {
+  return authGet("/wallet", accessToken);
+}
+
+export function getWalletTransactions(accessToken: string): Promise<WalletTransaction[]> {
+  return authGet("/wallet/transactions", accessToken);
+}
+
+export function depositToWallet(
+  accessToken: string,
+  amount: string
+): Promise<{ transaction: WalletTransaction; redirect_url: string }> {
+  return authSend("/wallet/deposit", accessToken, "POST", { amount });
+}
+
+export function withdrawFromWallet(
+  accessToken: string,
+  amount: string
+): Promise<{ transaction: WalletTransaction; message: string }> {
+  return authSend("/wallet/withdraw", accessToken, "POST", { amount });
+}
+
+export function mockWalletCallback(
+  accessToken: string,
+  transactionId: string,
+  status: "success" | "failed"
+): Promise<{ transaction: WalletTransaction; wallet: Wallet }> {
+  return authSend(`/wallet/transactions/${transactionId}/mock-callback`, accessToken, "POST", { status });
 }
