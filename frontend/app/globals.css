@@ -3,11 +3,53 @@
 @tailwind utilities;
 
 /*
- * Tahoma and Segoe UI render Persian text reasonably well and are already
- * available on most systems - no extra font file to download for now. A
- * dedicated Persian webfont (e.g. Vazirmatn) can be added later as a
- * visual-polish pass.
+ * Brand font (IRANSans), served from frontend/public/fonts/. Registered
+ * as one family across its five real weights so `font-medium`/`font-bold`
+ * etc. actually switch to a purpose-built weight instead of the browser
+ * faking bold/thin by distorting the regular glyphs.
  */
+@font-face {
+  font-family: "IRANSans";
+  src: url("/fonts/IRANSansWeb_UltraLight.ttf") format("truetype");
+  font-weight: 200;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IRANSans";
+  src: url("/fonts/IRANSansWeb_Light.ttf") format("truetype");
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IRANSans";
+  src: url("/fonts/IRANSansWeb.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IRANSans";
+  src: url("/fonts/IRANSansWeb_Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IRANSans";
+  src: url("/fonts/IRANSansWeb_Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
 body {
-  font-family: Tahoma, "Segoe UI", system-ui, -apple-system, sans-serif;
+  @apply bg-background font-sans text-body text-ink-700 antialiased;
+}
+
+/* Consistent focus ring across every interactive element, using the brand
+   palette instead of the browser default blue outline. */
+:focus-visible {
+  outline: 2px solid theme("colors.primary.400");
+  outline-offset: 2px;
 }
