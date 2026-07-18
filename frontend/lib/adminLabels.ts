@@ -1,5 +1,5 @@
 import type { BadgeVariant } from "@/components/ui/Badge";
-import type { PaymentTransactionStatus, TicketPriority, TicketStatus, UserRole } from "@/lib/api";
+import type { CampaignStatus, CampaignTargetType, PaymentTransactionStatus, TicketPriority, TicketStatus, UserRole } from "@/lib/api";
 
 export const ROLE_LABEL: Record<UserRole, string> = {
   customer: "مشتری",
@@ -54,4 +54,32 @@ export const PRICING_KEY_LABEL: Record<string, string> = {
   rate_off_peak: "نرخ ساعات کم‌مصرف (Off-Peak)",
   rate_mid_peak: "نرخ ساعات میان‌مصرف (Mid-Peak)",
   rate_peak: "نرخ ساعات پرمصرف (Peak)",
+};
+
+export const CAMPAIGN_STATUS_LABEL: Record<CampaignStatus, string> = {
+  draft: "پیش‌نویس",
+  scheduled: "زمان‌بندی‌شده",
+  sending: "در حال ارسال",
+  sent: "ارسال‌شده",
+  failed: "ناموفق",
+};
+
+export const CAMPAIGN_STATUS_BADGE: Record<CampaignStatus, BadgeVariant> = {
+  draft: "neutral",
+  scheduled: "warning",
+  sending: "primary",
+  sent: "success",
+  failed: "danger",
+};
+
+export const CAMPAIGN_TARGET_TYPE_LABEL: Record<CampaignTargetType, string> = {
+  all_users: "همه کاربران",
+  by_role: "بر اساس نقش",
+  single_user: "یک کاربر خاص",
+};
+
+export const CAMPAIGN_CHANNEL_LABEL: Record<string, string> = {
+  in_app: "درون‌برنامه‌ای",
+  push: "اعلان Push",
+  sms: "پیامک",
 };

@@ -12,6 +12,7 @@ backend/.venv/
 backend/venv/
 backend/.pytest_cache/
 backend/celerybeat-schedule
+backend/uploads/
 
 # Frontend (Node / Next.js)
 frontend/node_modules/

@@ -5,6 +5,7 @@ import {
   FileText,
   LayoutDashboard,
   LifeBuoy,
+  Megaphone,
   Receipt,
   Settings,
   SlidersHorizontal,
@@ -45,5 +46,11 @@ export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => 
   { label: "مالی", href: "/admin/finance", icon: <Wallet size={18} />, permission: AdminPermission.finance },
   { label: "قیمت‌گذاری", href: "/admin/pricing", icon: <SlidersHorizontal size={18} />, permission: AdminPermission.pricing },
   { label: "گزارش‌ها", href: "/admin/reports", icon: <BarChart3 size={18} />, permission: AdminPermission.reports },
+  {
+    label: "کمپین‌های اطلاع‌رسانی",
+    href: "/admin/notifications/campaigns",
+    icon: <Megaphone size={18} />,
+    permission: AdminPermission.notifications,
+  },
   { label: "تنظیمات سیستم", href: "/admin/settings", icon: <Settings size={18} />, permission: AdminPermission.settings },
 ];

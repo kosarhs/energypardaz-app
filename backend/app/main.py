@@ -26,8 +26,10 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
+from app.core.uploads import UPLOAD_ROOT
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.bills.router import router as bills_router
@@ -71,6 +73,12 @@ app.include_router(admin_router)
 app.include_router(notifications_router)
 app.include_router(notifications_admin_router)
 app.include_router(dashboard_router)
+
+# Serves uploaded campaign banner images back out - see `core/uploads.py`.
+# Created eagerly (not just inside the upload endpoint) so this mount
+# never 404s before the first image is ever uploaded.
+UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_ROOT), name="uploads")
 
 
 @app.get("/health")

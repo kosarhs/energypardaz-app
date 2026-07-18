@@ -3,20 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Megaphone, Receipt, Settings, Tag } from "lucide-react";
+import { Bell, Settings } from "lucide-react";
 
-import { Button } from "@/components/ui/Button";
+import { NotificationCard } from "@/components/notifications/NotificationCard";
 import { ApiError, getNotifications, markNotificationRead, type NotificationItem } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth-storage";
-import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
-import { CATEGORY_ACCENT_CLASSES, categoryOf, describeNotification } from "@/lib/notificationLabels";
-
-const CATEGORY_ICON = {
-  transactional: <Receipt size={16} />,
-  promotional: <Tag size={16} />,
-  announcement: <Megaphone size={16} />,
-} as const;
+import { categoryOf, describeNotification } from "@/lib/notificationLabels";
 
 // Marks currently-unread notifications as read shortly after the dropdown
 // opens - spec: "also trigger automatically when the user opens/views a
@@ -133,14 +126,26 @@ export function NotificationBell() {
               <p className="p-4 text-body-sm text-ink-500">اعلانی برای نمایش وجود ندارد.</p>
             ) : (
               <ul className="divide-y divide-border">
-                {items.map((notification) => (
-                  <NotificationRow
-                    key={notification.id}
-                    notification={notification}
-                    onMarkRead={() => markRead(notification.id)}
-                    onCtaClick={(link) => handleCtaClick(notification, link)}
-                  />
-                ))}
+                {items.map((notification) => {
+                  const { title, body } = describeNotification(notification);
+                  return (
+                    <li key={notification.id} className={!notification.is_read ? "bg-primary-light/30 p-3" : "p-3"}>
+                      <NotificationCard
+                        category={categoryOf(notification)}
+                        title={title}
+                        body={body}
+                        imageUrl={notification.campaign?.image_url}
+                        ctaLabel={notification.campaign?.cta_label}
+                        ctaLink={notification.campaign?.cta_link}
+                        expired={notification.campaign?.is_expired ?? false}
+                        timestamp={formatDateTime(notification.created_at)}
+                        unread={!notification.is_read}
+                        onCtaClick={(link) => handleCtaClick(notification, link)}
+                        onRowClick={() => markRead(notification.id)}
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -156,98 +161,5 @@ export function NotificationBell() {
         </div>
       )}
     </div>
-  );
-}
-
-function NotificationRow({
-  notification,
-  onMarkRead,
-  onCtaClick,
-}: {
-  notification: NotificationItem;
-  onMarkRead: () => void;
-  onCtaClick: (link: string) => void;
-}) {
-  const category = categoryOf(notification);
-  const { title, body } = describeNotification(notification);
-  const campaign = notification.campaign;
-  const isRich = !!(campaign?.image_url && campaign?.cta_label && campaign?.cta_link);
-  const expired = campaign?.is_expired ?? false;
-
-  return (
-    <li className={cn("p-3", !notification.is_read && "bg-primary-light/30")}>
-      {isRich ? (
-        <div className={cn("overflow-hidden rounded-xl border border-border", expired && "opacity-60")}>
-          {/* eslint-disable-next-line @next/next/no-img-element -- external, admin-provided campaign banner URLs; next/image's domain allowlist doesn't fit this use case. */}
-          <img
-            src={campaign!.image_url!}
-            alt=""
-            className="h-28 w-full object-cover"
-            onError={(e) => {
-              e.currentTarget.style.display = "none";
-            }}
-          />
-          <div className="flex flex-col gap-2 p-3">
-            <div className="flex items-center gap-2">
-              <CategoryBadge category={category} />
-              {!notification.is_read && <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />}
-            </div>
-            <p className="text-body-sm font-semibold text-ink-900">{title}</p>
-            {body && <p className="text-caption text-ink-500">{body}</p>}
-            <Button
-              size="sm"
-              disabled={expired}
-              onClick={() => onCtaClick(campaign!.cta_link!)}
-              className="mt-1 w-full justify-center"
-            >
-              {campaign!.cta_label}
-            </Button>
-            {expired && <p className="text-caption text-danger">این پیشنهاد منقضی شده است.</p>}
-            <p className="text-caption text-ink-300">{formatDateTime(notification.created_at)}</p>
-          </div>
-        </div>
-      ) : (
-        <button type="button" onClick={onMarkRead} className="flex w-full items-start gap-3 text-right">
-          <CategoryBadge category={category} iconOnly />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-body-sm font-medium text-ink-900">{title}</p>
-            {body && <p className="mt-0.5 line-clamp-2 text-caption text-ink-500">{body}</p>}
-            <p className="mt-1 text-caption text-ink-300">{formatDateTime(notification.created_at)}</p>
-          </div>
-          {!notification.is_read && <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary" />}
-        </button>
-      )}
-    </li>
-  );
-}
-
-function CategoryBadge({
-  category,
-  iconOnly = false,
-}: {
-  category: keyof typeof CATEGORY_ICON;
-  iconOnly?: boolean;
-}) {
-  if (iconOnly) {
-    return (
-      <span
-        className={cn(
-          "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
-          CATEGORY_ACCENT_CLASSES[category]
-        )}
-      >
-        {CATEGORY_ICON[category]}
-      </span>
-    );
-  }
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-semibold",
-        CATEGORY_ACCENT_CLASSES[category]
-      )}
-    >
-      {CATEGORY_ICON[category]}
-    </span>
   );
 }

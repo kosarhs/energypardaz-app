@@ -120,6 +120,12 @@ class NotificationCampaignStatsOut(NotificationCampaignOut):
     read_count: int
 
 
+class CampaignImageUploadOut(BaseModel):
+    """`POST /admin/notifications/campaigns/upload-image` - an absolute URL, ready to use directly as `image_url` on `NotificationCampaignCreateIn`."""
+
+    url: str
+
+
 class NotificationCampaignPreviewOut(BaseModel):
     """`POST /admin/notifications/campaigns/{id}/preview` - exactly what would be sent, nothing persisted or delivered."""
 

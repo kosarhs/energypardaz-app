@@ -26,6 +26,25 @@ export function categoryOf(notification: NotificationItem): CampaignCategory {
 }
 
 /**
+ * Known customer-facing pages an admin can pick as a campaign's CTA
+ * target - spec's frontend ask: "let the admin pick from a short list of
+ * known app pages... don't require typing a raw URL." Deliberately just
+ * the customer app's own routes (see `lib/navigation.tsx`'s `mainNavItems`
+ * + the notification settings page) - a broadcast's CTA has no business
+ * linking into `/admin/*`.
+ */
+export const CTA_LINK_OPTIONS: { label: string; value: string }[] = [
+  { label: "داشبورد", value: "/dashboard" },
+  { label: "قبض‌های من", value: "/bills" },
+  { label: "خرید سریع برق", value: "/purchase" },
+  { label: "کیف پول", value: "/wallet" },
+  { label: "فاکتورها", value: "/invoices" },
+  { label: "تراکنش‌ها", value: "/transactions" },
+  { label: "پشتیبانی", value: "/support" },
+  { label: "تنظیمات اعلان‌ها", value: "/notification-settings" },
+];
+
+/**
  * Renders a Persian title + short body for a notification, from its
  * `template_key` + `payload` - mirrors the (English) messages each
  * backend module hardcodes at send time (see notifications/service.py's

@@ -522,6 +522,125 @@ export function markNotificationRead(accessToken: string, notificationId: string
   return authSend(`/notifications/${notificationId}/read`, accessToken, "PATCH");
 }
 
+// ---------------------------------------------------------------------------
+// Admin - notification campaigns (broadcasts).
+// ---------------------------------------------------------------------------
+
+export type CampaignTargetType = "all_users" | "by_role" | "single_user";
+export type CampaignStatus = "draft" | "scheduled" | "sending" | "sent" | "failed";
+
+export interface NotificationCampaign {
+  id: string;
+  title: string;
+  body: string;
+  category: CampaignCategory;
+  image_url: string | null;
+  cta_label: string | null;
+  cta_link: string | null;
+  channels: string[];
+  target_type: CampaignTargetType;
+  // Role name for `by_role`, user id for `single_user`, `null` for `all_users`.
+  target_value: string | null;
+  scheduled_at: string | null;
+  status: CampaignStatus;
+  expires_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  sent_at: string | null;
+  is_expired: boolean;
+}
+
+export interface NotificationCampaignStats extends NotificationCampaign {
+  recipient_count: number;
+  delivered_count: number;
+  read_count: number;
+}
+
+export interface NotificationCampaignPreview {
+  title: string;
+  body: string;
+  image_url: string | null;
+  cta_label: string | null;
+  cta_link: string | null;
+  cta_expired: boolean;
+  channels: string[];
+  category: CampaignCategory;
+  estimated_recipient_count: number;
+}
+
+export interface NotificationCampaignCreateInput {
+  title: string;
+  body: string;
+  category: CampaignCategory;
+  image_url?: string | null;
+  cta_label?: string | null;
+  cta_link?: string | null;
+  channels: string[];
+  target_type: CampaignTargetType;
+  target_value?: string | null;
+  scheduled_at?: string | null;
+  expires_at?: string | null;
+}
+
+export function getCampaigns(accessToken: string): Promise<NotificationCampaignStats[]> {
+  return authGet("/admin/notifications/campaigns", accessToken);
+}
+
+export function getCampaign(accessToken: string, campaignId: string): Promise<NotificationCampaignStats> {
+  return authGet(`/admin/notifications/campaigns/${campaignId}`, accessToken);
+}
+
+export function createCampaign(
+  accessToken: string,
+  payload: NotificationCampaignCreateInput
+): Promise<NotificationCampaign> {
+  return authSend("/admin/notifications/campaigns", accessToken, "POST", payload);
+}
+
+export function previewCampaign(accessToken: string, campaignId: string): Promise<NotificationCampaignPreview> {
+  return authSend(`/admin/notifications/campaigns/${campaignId}/preview`, accessToken, "POST");
+}
+
+export function sendCampaign(accessToken: string, campaignId: string): Promise<NotificationCampaign> {
+  return authSend(`/admin/notifications/campaigns/${campaignId}/send`, accessToken, "POST");
+}
+
+export function deleteCampaign(accessToken: string, campaignId: string): Promise<void> {
+  return authSend(`/admin/notifications/campaigns/${campaignId}`, accessToken, "DELETE");
+}
+
+/**
+ * Multipart upload, so - like `fetchInvoicePdfBlob` - this bypasses the
+ * generic `request()` helper (which always sets `Content-Type: application/
+ * json`) and posts a `FormData` body directly instead.
+ */
+export async function uploadCampaignImage(accessToken: string, file: File): Promise<{ url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/admin/notifications/campaigns/upload-image`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: formData,
+    });
+  } catch {
+    throw new ApiError(0, "Network error");
+  }
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // No JSON body - fine, we just won't have a detail message.
+    }
+    throw new ApiError(response.status, extractErrorMessage(body, response.status));
+  }
+  return response.json();
+}
+
 export type UserRole = "customer" | "org_staff" | "org_approver" | "support_agent" | "dept_admin" | "super_admin";
 
 export interface AdminUser {

@@ -33,6 +33,9 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
+    # `--reload-dir app` keeps uvicorn from restarting when campaign banners
+    # land in `/app/uploads` (volume-mounted alongside the source tree).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
     env_file:
       - .env
     environment:

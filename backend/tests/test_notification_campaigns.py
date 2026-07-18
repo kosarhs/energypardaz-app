@@ -377,3 +377,59 @@ def test_list_campaigns_includes_stats(api: TestClient, super_admin_headers: dic
     assert listing.status_code == 200
     match = next(c for c in listing.json() if c["id"] == campaign_id)
     assert {"recipient_count", "delivered_count", "read_count"} <= match.keys()
+
+
+# ---------------------------------------------------------------------------
+# Campaign banner image upload - spec §7's "optional image upload" for the
+# admin campaign form.
+# ---------------------------------------------------------------------------
+
+# The smallest possible valid PNG (a 1x1 transparent pixel) - real bytes,
+# not a placeholder, so this actually exercises image-file handling end to
+# end rather than just checking a content-type header.
+_TINY_PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4"
+    b"\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def test_upload_campaign_image_forbidden_for_customer_and_support_agent(
+    api: TestClient, auth_headers: dict, support_agent_headers: dict
+) -> None:
+    files = {"file": ("banner.png", _TINY_PNG_BYTES, "image/png")}
+    assert (
+        api.post("/admin/notifications/campaigns/upload-image", files=files, headers=auth_headers).status_code
+        == 403
+    )
+    assert (
+        api.post(
+            "/admin/notifications/campaigns/upload-image", files=files, headers=support_agent_headers
+        ).status_code
+        == 403
+    )
+
+
+def test_upload_campaign_image_returns_a_usable_url(api: TestClient, super_admin_headers: dict) -> None:
+    files = {"file": ("banner.png", _TINY_PNG_BYTES, "image/png")}
+    r = api.post("/admin/notifications/campaigns/upload-image", files=files, headers=super_admin_headers)
+    assert r.status_code == 200, r.text
+    url = r.json()["url"]
+    assert url.startswith("http")
+    assert "/uploads/campaigns/" in url
+    assert url.endswith(".png")
+
+    # The URL this returns is exactly what a later create-campaign call
+    # should be able to put straight into `image_url`.
+    me = _me(api, super_admin_headers)
+    payload = _campaign_payload(
+        category="promotional", image_url=url, target_type="single_user", target_value=me["id"]
+    )
+    created = api.post("/admin/notifications/campaigns", json=payload, headers=super_admin_headers)
+    assert created.status_code == 201
+    assert created.json()["image_url"] == url
+
+
+def test_upload_campaign_image_rejects_non_image_file(api: TestClient, super_admin_headers: dict) -> None:
+    files = {"file": ("not-a-banner.txt", b"just some text", "text/plain")}
+    r = api.post("/admin/notifications/campaigns/upload-image", files=files, headers=super_admin_headers)
+    assert r.status_code == 422

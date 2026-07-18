@@ -14,4 +14,7 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# `--reload-dir app` (not the default: everything under the working
+# directory) - uploaded campaign banners land in `/app/uploads`, and
+# without this, every image upload would trigger a full server reload.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app"]

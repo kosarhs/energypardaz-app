@@ -41,6 +41,13 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "A department with this name already exists.": "بخشی با این نام از قبل وجود دارد.",
   "Cannot reassign a closed ticket.": "امکان ارجاع مجدد درخواست بسته‌شده وجود ندارد.",
   "Wallet withdrawal not found.": "درخواست برداشت یافت نشد.",
+  "Only image files are allowed.": "فقط فایل‌های تصویری مجاز هستند.",
+  "Unsupported image extension. Allowed: ['.gif', '.jpeg', '.jpg', '.png', '.webp'].":
+    "فرمت تصویر پشتیبانی نمی‌شود. فرمت‌های مجاز: PNG، JPG، GIF، WEBP.",
+  "Image must be smaller than 5MB.": "حجم تصویر باید کمتر از ۵ مگابایت باشد.",
+  "Campaign not found.": "کمپین مورد نظر یافت نشد.",
+  "Target user not found.": "کاربر انتخاب‌شده یافت نشد.",
+  "target_value must be a valid user id.": "شناسه کاربر نامعتبر است.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";

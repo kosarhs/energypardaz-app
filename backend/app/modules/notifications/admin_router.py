@@ -16,11 +16,12 @@ user/department/pricing management in admin/router.py.
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_role
+from app.core.uploads import save_campaign_image
 from app.db.session import get_db
 from app.modules.admin.audit import record_audit_log
 from app.modules.notifications.campaign_service import (
@@ -30,6 +31,7 @@ from app.modules.notifications.campaign_service import (
 )
 from app.modules.notifications.models import CampaignStatus, CampaignTargetType, NotificationCampaign
 from app.modules.notifications.schemas import (
+    CampaignImageUploadOut,
     NotificationCampaignCreateIn,
     NotificationCampaignOut,
     NotificationCampaignPreviewOut,
@@ -145,6 +147,18 @@ def create_campaign(
     db.commit()
     db.refresh(campaign)
     return _to_out(campaign)
+
+
+@router.post("/campaigns/upload-image", response_model=CampaignImageUploadOut)
+def upload_campaign_image(
+    request: Request,
+    file: UploadFile = File(...),
+    current_admin: User = Depends(require_role(*CAMPAIGN_ADMIN_ROLES)),
+) -> CampaignImageUploadOut:
+    """Uploads a campaign banner image, returning an absolute URL to hand straight to `image_url` on create/update - no `notification_campaigns` row involved, so this never collides with `/campaigns/{campaign_id}` path matching."""
+    relative_path = save_campaign_image(file)
+    absolute_url = str(request.base_url).rstrip("/") + relative_path
+    return CampaignImageUploadOut(url=absolute_url)
 
 
 @router.get("/campaigns", response_model=list[NotificationCampaignStatsOut])
