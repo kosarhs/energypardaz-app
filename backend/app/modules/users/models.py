@@ -74,6 +74,12 @@ class User(Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
+    # Notification broadcast opt-out (spec §6 users, §8 "Admin broadcasts").
+    # Only ever consulted for `notification_campaigns.category == "promotional"` -
+    # transactional sends (OTP, payment, ticket updates) and `announcement`
+    # broadcasts always bypass this, per that section's explicit rule.
+    marketing_opt_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

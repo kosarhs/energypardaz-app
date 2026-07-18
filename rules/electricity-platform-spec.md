@@ -143,6 +143,7 @@ users
   role                enum(customer, org_staff, org_approver, support_agent, dept_admin, super_admin)
   organization_id     UUID FK -> organizations, nullable   # Phase 2, leave column now
   is_active           bool
+  marketing_opt_in    bool, default true   # promotional broadcasts only - never gates transactional sends
   created_at, updated_at
 
 organizations         # Phase 2 table, create schema now, no UI yet
@@ -240,6 +241,25 @@ notifications
   payload             JSONB
   status              string
   sent_at
+  read_at             timestamp, nullable
+  campaign_id         FK -> notification_campaigns, nullable  # set when this row was fanned out from an admin broadcast
+
+notification_campaigns   # admin-initiated broadcasts - discount announcements, new pricing packages, etc.
+  id                  UUID PK
+  title               string
+  body                text
+  category            enum(transactional, promotional, announcement)
+  image_url           string, nullable      # optional banner image
+  cta_label           string, nullable      # e.g. "Use this discount"
+  cta_link            string, nullable      # internal app path to deep-link to, e.g. "/purchase"
+  channels            array of enum(in_app, push, sms)
+  target_type         enum(all_users, by_role, single_user)
+  target_value        string, nullable      # role name or user id, depending on target_type
+  scheduled_at        timestamp, nullable   # null = send immediately on /send
+  status              enum(draft, scheduled, sending, sent, failed)
+  expires_at          timestamp, nullable   # promotional CTA is treated as expired after this
+  created_by          FK -> users
+  created_at, updated_at, sent_at
 
 audit_logs
   id                  UUID PK
@@ -274,6 +294,7 @@ pricing_config          # data-driven pricing formulas/parameters (see §4.5)
 **Profile**
 - `GET /users/me`
 - `PATCH /users/me`
+- `PATCH /users/me/notification-preferences` `{marketing_opt_in}`
 
 **Dashboard**
 - `GET /dashboard/summary` (KPIs: savings, wallet balance, open tickets)
@@ -331,6 +352,14 @@ pricing_config          # data-driven pricing formulas/parameters (see §4.5)
 - `GET /notifications`
 - `PATCH /notifications/{id}/read`
 
+**Admin — Notification Campaigns** *(broadcasts, not the automatic transactional sends above)*
+- `POST /admin/notifications/campaigns` → create as `draft`
+- `GET /admin/notifications/campaigns` → list with basic stats (recipient/delivered/read counts)
+- `GET /admin/notifications/campaigns/{id}` → detail + stats
+- `POST /admin/notifications/campaigns/{id}/preview` → rendered preview, sends nothing
+- `POST /admin/notifications/campaigns/{id}/send` → sends immediately, or marks `scheduled` if `scheduled_at` is in the future
+- `DELETE /admin/notifications/campaigns/{id}` → only while `draft`/`scheduled`
+
 ---
 
 ## 8. Phase 1 Module Behavior Notes
@@ -382,6 +411,23 @@ pricing_config          # data-driven pricing formulas/parameters (see §4.5)
 - In-app + push via the PWA service worker.
 - Email (optional) for receipts/proforma if the user has an email on file.
 - Notification center with "mark as read."
+- **Admin broadcasts** (`super_admin`/`dept_admin`, spec §10): proactive campaigns — discount
+  announcements, new pricing packages — separate from the automatic system sends above.
+  - Targeting: `all_users`, `by_role`, or `single_user`, resolved to the actual recipient list
+    at send time (not at creation time), so a scheduled campaign always reaches whoever matches
+    at the moment it actually goes out.
+  - Sending fans out into one `notifications` row per recipient per channel (linked back via
+    `campaign_id` for stats) and runs as a Celery background job — creating/sending a campaign
+    must never block the admin's request, since a target list can be thousands of users.
+    Scheduled campaigns are picked up by a periodic Celery beat task that checks for due
+    campaigns.
+  - Opt-out: `users.marketing_opt_in` (default true) is honored ONLY for `category=promotional`
+    campaigns — a user who opts out still receives every `transactional` notification (OTP,
+    payment confirmations, ticket updates) and every `announcement` broadcast; opting out only
+    ever silences marketing.
+  - Expiry: `expires_at` on a campaign marks when its CTA should be treated as expired
+    (backend exposes this as a computed flag; hiding/disabling the CTA visually is a frontend
+    concern).
 
 ---
 
@@ -440,6 +486,10 @@ class OptimizerService(Protocol):
 | `support_agent` | view/respond to tickets assigned to their department |
 | `dept_admin` | manage tickets + agents within their department |
 | `super_admin` | full access: users, roles, pricing config, all reports |
+
+`dept_admin` and `super_admin` both additionally have access to notification campaigns
+(§7 "Admin — Notification Campaigns") — creating/sending admin broadcasts is not restricted
+to `super_admin` alone, unlike user/department/pricing management above.
 
 Enforce via a FastAPI dependency (e.g. `require_role(...)`) on every route — never rely on frontend hiding alone.
 

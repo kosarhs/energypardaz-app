@@ -14,6 +14,7 @@ def test_get_and_patch_my_profile_happy_path(api: TestClient, auth_headers: dict
     me = api.get("/users/me", headers=auth_headers)
     assert me.status_code == 200
     assert me.json()["full_name"] is None
+    assert me.json()["marketing_opt_in"] is True  # default, per spec §6
 
     patch = api.patch(
         "/users/me",
@@ -42,6 +43,22 @@ def test_patch_me_with_duplicate_username_is_conflict(
 
     clash = api.patch("/users/me", json={"username": unique_username}, headers=auth_headers_b)
     assert clash.status_code == 409
+
+
+def test_update_notification_preferences_toggles_marketing_opt_in(api: TestClient, auth_headers: dict) -> None:
+    opt_out = api.patch("/users/me/notification-preferences", json={"marketing_opt_in": False}, headers=auth_headers)
+    assert opt_out.status_code == 200
+    assert opt_out.json()["marketing_opt_in"] is False
+    assert api.get("/users/me", headers=auth_headers).json()["marketing_opt_in"] is False
+
+    opt_back_in = api.patch("/users/me/notification-preferences", json={"marketing_opt_in": True}, headers=auth_headers)
+    assert opt_back_in.status_code == 200
+    assert opt_back_in.json()["marketing_opt_in"] is True
+
+
+def test_update_notification_preferences_requires_auth(api: TestClient) -> None:
+    r = api.patch("/users/me/notification-preferences", json={"marketing_opt_in": False})
+    assert r.status_code == 401
 
 
 def test_set_password_requires_current_password_once_one_exists(api: TestClient, auth_headers: dict) -> None:

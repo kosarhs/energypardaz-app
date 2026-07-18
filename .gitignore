@@ -11,6 +11,7 @@ backend/*.pyc
 backend/.venv/
 backend/venv/
 backend/.pytest_cache/
+backend/celerybeat-schedule
 
 # Frontend (Node / Next.js)
 frontend/node_modules/

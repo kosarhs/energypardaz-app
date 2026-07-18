@@ -15,6 +15,7 @@ logged, never re-raised.
 """
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -35,6 +36,7 @@ def send_notification(
     template_key: str,
     message: str,
     payload: dict[str, Any] | None = None,
+    campaign_id: uuid.UUID | None = None,
 ) -> Notification | None:
     notification = Notification(
         user_id=user.id,
@@ -42,6 +44,7 @@ def send_notification(
         template_key=template_key,
         payload=payload or {},
         status="pending",
+        campaign_id=campaign_id,
     )
     try:
         db.add(notification)

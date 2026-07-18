@@ -18,7 +18,13 @@ from app.core.rate_limit import rate_limiter
 from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.modules.users.models import User
-from app.modules.users.schemas import MessageOut, SetPasswordIn, UserMeOut, UserMeUpdate
+from app.modules.users.schemas import (
+    MessageOut,
+    NotificationPreferencesUpdate,
+    SetPasswordIn,
+    UserMeOut,
+    UserMeUpdate,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -55,6 +61,19 @@ def update_my_profile(
             detail="That username is already taken by another account.",
         )
 
+    db.refresh(current_user)
+    return current_user
+
+
+@router.patch("/me/notification-preferences", response_model=UserMeOut)
+def update_notification_preferences(
+    payload: NotificationPreferencesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
+    """Spec §8: opt in/out of `promotional` broadcast campaigns. Never affects transactional (OTP, payment, ticket) or announcement sends - those always go through regardless of this flag."""
+    current_user.marketing_opt_in = payload.marketing_opt_in
+    db.commit()
     db.refresh(current_user)
     return current_user
 

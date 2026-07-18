@@ -28,6 +28,10 @@ class UserMeOut(BaseModel):
     organization_id: UUID | None
     is_active: bool
     has_password: bool
+    # Promotional-broadcast opt-out (spec §8 "Admin broadcasts") - never
+    # affects transactional/announcement sends. Toggle via
+    # `PATCH /users/me/notification-preferences`.
+    marketing_opt_in: bool
     created_at: datetime
     updated_at: datetime
 
@@ -57,6 +61,12 @@ class UserMeUpdate(BaseModel):
         if v is not None and v.strip() == "":
             return None
         return v
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    """Body for `PATCH /users/me/notification-preferences` - currently just the one toggle (spec §8: opt out of `promotional` broadcasts only; `transactional`/`announcement` are never gated by this)."""
+
+    marketing_opt_in: bool
 
 
 class SetPasswordIn(BaseModel):

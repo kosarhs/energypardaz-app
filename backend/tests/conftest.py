@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import app.modules.auth.router as auth_router_module
 import app.modules.notifications.service as notifications_service_module
+from app.core.celery_app import celery_app
 from app.core.redis_client import redis_client
 from app.db.session import SessionLocal
 from app.main import app
@@ -23,6 +24,14 @@ from app.modules.departments.models import Department
 from app.modules.users.models import User, UserRole
 
 client = TestClient(app)
+
+# There's no real Celery worker running against this test process - every
+# `.delay(...)` call (campaign sending, spec §8 "Admin broadcasts") must
+# run synchronously, in-process, right when it's called, or tests that
+# assert on its effect (a fanned-out `notifications` row) would see
+# nothing yet. `task_eager_propagates` means a task raising still raises
+# in the calling test, instead of silently swallowing it.
+celery_app.conf.update(task_always_eager=True, task_eager_propagates=True)
 
 _CODE_RE = re.compile(r"(\d{6})")
 
