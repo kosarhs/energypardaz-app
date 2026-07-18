@@ -30,7 +30,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.db.base import Base
@@ -151,6 +151,11 @@ class Notification(Base):
     campaign_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("notification_campaigns.id"), nullable=True, index=True
     )
+    # `lazy="joined"` (not the default lazy-load) - `GET /notifications`
+    # (router.py) needs the campaign's category/image/CTA/expiry on every
+    # row to render a rich card (frontend), so every listing query already
+    # LEFT JOINs this in one round trip instead of N+1 lazy loads.
+    campaign: Mapped["NotificationCampaign | None"] = relationship(lazy="joined")
 
     # Both below are additions beyond the spec's literal §6 column list:
     # - `is_read`/`read_at`: nothing in the spec's own columns can record

@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Navbar } from "./Navbar";
 import { Sidebar, type SidebarNavItem } from "./Sidebar";
 
@@ -22,7 +23,16 @@ export function AppShell({
     <div className="flex min-h-screen">
       <Sidebar items={navItems} footer={sidebarFooter} variant={variant} />
       <div className="flex flex-1 flex-col">
-        <Navbar breadcrumb={breadcrumb} actions={actions} />
+        <Navbar
+          breadcrumb={breadcrumb}
+          actions={
+            <>
+              {/* Only the customer-facing shell gets the bell - staff/admin has no "own notifications" concept yet. */}
+              {variant === "customer" && <NotificationBell />}
+              {actions}
+            </>
+          }
+        />
         <main className="flex-1 p-6">{children}</main>
       </div>
     </div>

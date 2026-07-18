@@ -136,6 +136,7 @@ def send_campaign_now(db: Session, campaign_id: uuid.UUID) -> None:
                     payload={
                         "campaign_id": str(campaign.id),
                         "title": campaign.title,
+                        "body": campaign.body,
                         "cta_label": campaign.cta_label,
                         "cta_link": campaign.cta_link,
                     },

@@ -335,6 +335,38 @@ def test_delete_allowed_while_draft_but_not_after_sending(api: TestClient, super
     assert delete_sent.status_code == 409
 
 
+def test_notification_row_includes_campaign_summary_for_rich_rendering(
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
+) -> None:
+    """The frontend notification dropdown needs category/image/CTA/expiry on the `notifications` row itself, without a second request per campaign."""
+    me = _me(api, auth_headers)
+    future = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    payload = _campaign_payload(
+        category="promotional",
+        image_url="https://example.com/banner.png",
+        cta_label="استفاده از تخفیف",
+        cta_link="/purchase",
+        target_type="single_user",
+        target_value=me["id"],
+        expires_at=future,
+    )
+    created = api.post("/admin/notifications/campaigns", json=payload, headers=super_admin_headers)
+    campaign_id = created.json()["id"]
+    api.post(f"/admin/notifications/campaigns/{campaign_id}/send", headers=super_admin_headers)
+
+    notifs = api.get("/notifications", headers=auth_headers).json()
+    match = next(n for n in notifs if n["campaign_id"] == campaign_id)
+    assert match["campaign"] == {
+        "id": campaign_id,
+        "category": "promotional",
+        "image_url": "https://example.com/banner.png",
+        "cta_label": "استفاده از تخفیف",
+        "cta_link": "/purchase",
+        "is_expired": False,
+    }
+    assert match["payload"]["body"] == payload["body"]
+
+
 def test_list_campaigns_includes_stats(api: TestClient, super_admin_headers: dict) -> None:
     me = _me(api, super_admin_headers)
     payload = _campaign_payload(target_type="single_user", target_value=me["id"])

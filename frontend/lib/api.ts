@@ -73,6 +73,8 @@ export interface Me {
   department_id: string | null;
   is_active: boolean;
   has_password: boolean;
+  // Promotional-broadcast opt-out - never affects transactional/announcement sends.
+  marketing_opt_in: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -148,6 +150,14 @@ export function setPassword(
       new_password: newPassword,
       current_password: currentPassword ?? null,
     }),
+  });
+}
+
+export function updateNotificationPreferences(accessToken: string, marketingOptIn: boolean): Promise<Me> {
+  return request("/users/me/notification-preferences", {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ marketing_opt_in: marketingOptIn }),
   });
 }
 
@@ -468,6 +478,48 @@ export function addTicketMessage(
   message: string
 ): Promise<TicketMessage> {
   return authSend(`/tickets/${ticketId}/messages`, accessToken, "POST", { message });
+}
+
+export type NotificationChannel = "sms" | "push" | "email" | "in_app";
+export type CampaignCategory = "transactional" | "promotional" | "announcement";
+
+/**
+ * Just enough of the parent broadcast campaign for the notification bell
+ * to render a rich card (banner + CTA) and grey out an expired offer -
+ * `null` on every automatic/system notification (OTP, payment, ticket).
+ */
+export interface NotificationCampaignSummary {
+  id: string;
+  category: CampaignCategory;
+  image_url: string | null;
+  cta_label: string | null;
+  cta_link: string | null;
+  is_expired: boolean;
+}
+
+export interface NotificationItem {
+  id: string;
+  channel: NotificationChannel;
+  template_key: string;
+  payload: Record<string, string | undefined>;
+  status: string;
+  sent_at: string | null;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+  campaign_id: string | null;
+  campaign: NotificationCampaignSummary | null;
+}
+
+export function getNotifications(accessToken: string, filters?: { is_read?: boolean }): Promise<NotificationItem[]> {
+  const params = new URLSearchParams();
+  if (filters?.is_read !== undefined) params.set("is_read", String(filters.is_read));
+  const query = params.toString();
+  return authGet(`/notifications${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function markNotificationRead(accessToken: string, notificationId: string): Promise<NotificationItem> {
+  return authSend(`/notifications/${notificationId}/read`, accessToken, "PATCH");
 }
 
 export type UserRole = "customer" | "org_staff" | "org_approver" | "support_agent" | "dept_admin" | "super_admin";

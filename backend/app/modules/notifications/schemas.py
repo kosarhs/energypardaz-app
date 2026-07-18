@@ -14,6 +14,25 @@ from app.modules.notifications.models import (
 )
 
 
+class NotificationCampaignSummaryOut(BaseModel):
+    """
+    Just enough of the parent campaign for the frontend notification
+    dropdown to render a rich card and know whether its CTA is still live
+    - spec's frontend ask: "different icon/color accent" per `category`,
+    banner + CTA when `image_url`/`cta_label`/`cta_link` are set, and a
+    greyed-out/disabled CTA once `is_expired`. Deliberately NOT the full
+    `NotificationCampaignOut` (no stats, no `target_*`, no `status`) -
+    a customer has no business seeing who else a broadcast targeted.
+    """
+
+    id: UUID
+    category: CampaignCategory
+    image_url: str | None
+    cta_label: str | None
+    cta_link: str | None
+    is_expired: bool
+
+
 class NotificationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -29,6 +48,8 @@ class NotificationOut(BaseModel):
     # `None` for every automatic/system notification - only set on rows
     # fanned out from an admin campaign (spec §8 "Admin broadcasts").
     campaign_id: UUID | None
+    # `None` unless `campaign_id` is set - see `NotificationCampaignSummaryOut`.
+    campaign: NotificationCampaignSummaryOut | None = None
 
 
 # ---------------------------------------------------------------------------
