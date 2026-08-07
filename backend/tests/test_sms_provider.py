@@ -136,6 +136,38 @@ def test_kavenegar_send_sms_raises_friendly_error_on_kavenegar_error_status(monk
         KavenegarSmsProvider().send_sms("+989120000000", "hello")
 
 
+def test_kavenegar_send_sms_preserves_multiline_message_and_url_encodes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    The branded OTP template (`sms_templates.build_otp_login_message`) is
+    multi-line - this confirms `httpx` is handed the exact multi-line string
+    (newlines intact, nothing collapsed/escaped) and that building the real
+    request URL from it percent-encodes the newlines (`%0A`) rather than
+    silently dropping them, exactly as a real Kavenegar send would.
+    """
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
+
+    multiline_message = "انرژی پرداز\nکد ورود به سامانه: 12345\ncode: 12345\nEnergyPardaz.com"
+    captured: dict = {}
+
+    def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
+        captured["params"] = params
+        # Build the real request the same way httpx would, to prove the
+        # newline survives encoding instead of being stripped beforehand.
+        captured["request"] = httpx.Request("GET", url, params=params)
+        return _fake_response({"return": {"status": 200, "message": "OK"}, "entries": [{"messageid": 1}]})
+
+    monkeypatch.setattr(kavenegar_module.httpx, "get", fake_get)
+
+    KavenegarSmsProvider().send_sms("+989120000000", multiline_message)
+
+    assert captured["params"]["message"] == multiline_message
+    assert "\n" in captured["params"]["message"]
+    assert "%0A" in str(captured["request"].url)
+
+
 def test_kavenegar_send_sms_raises_on_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
 

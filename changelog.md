@@ -390,6 +390,43 @@ docker compose exec backend pytest tests/test_sms_provider.py -v
 
 ---
 
+### 2026-08-07 — OTP code shortened to 5 digits + official branded SMS text
+
+**Requested:** (1) Change the OTP code from its old length to exactly 5 digits everywhere it's generated/validated/displayed (backend generation, verify endpoint, frontend input hints, DB/Redis storage, existing tests). (2) Replace the OTP SMS text with this exact branded template (line breaks preserved, `#####` = the 5-digit code):
+```
+انرژی پرداز
+کد ورود به سامانه: #####
+code: #####
+EnergyPardaz.com
+```
+as one named, centralized template (not inline text repeated in multiple places), with a Persian comment marking it as the official branded format. Mandatory verification: run automated tests and show results; then walk through a real send with the owner's own phone number, checking the backend log line and the actual SMS content.
+
+**Done:**
+- `OTP_LENGTH` in `backend/app/modules/auth/otp.py` changed from `6` to `5` — this is the single source of truth for code generation (`generate_and_store_otp`), so both login OTP and password-reset OTP are now 5 digits automatically (no separate length constant existed for either). Codes were never stored in Postgres or as plain text in Redis (only a SHA-256 hash, itself fixed-length) — no DB/Redis schema change needed.
+- `POST /auth/otp/verify` and `POST /auth/password/reset` needed no code changes — `verify_otp()` just compares a hash of whatever string it's given, so it already worked with any length; only the *generator* needed to change.
+- New `backend/app/modules/auth/sms_templates.py` — `build_otp_login_message(code)` is now the single place the branded text lives, with a Persian comment marking it as the official format not to change without approval. `router.py`'s `POST /auth/otp/request` now calls this instead of building an inline f-string.
+- Frontend OTP input placeholders ("کد ۶ رقمی") updated to "کد ۵ رقمی" on `/login` and `/forgot-password` — neither page had a hard `maxLength`/length validator to begin with, so no functional change was needed there, only the hint text.
+- **Left password-reset SMS text as-is (still the older English wording)** — the owner's branded template text explicitly says "کد ورود به سامانه" (login code), so applying it verbatim to the password-reset flow would be semantically wrong; ask if a matching branded password-reset template is wanted next.
+- Updated `backend/tests/conftest.py`'s `_CODE_RE` (used by `CapturingSmsProvider.last_code()`) from `\d{6}` to `\d{5}`, and `test_auth.py`'s length assertion/wrong-code fixtures from 6 to 5 digits.
+- New `backend/tests/test_otp.py`: `OTP_LENGTH == 5`, 50 generated codes are always exactly 5 digits, a forced leading-zero code (`"00000"`) still verifies correctly (proves no digit gets silently trimmed), and the branded template renders byte-for-byte as specified.
+- New test in `test_sms_provider.py` proving the multi-line branded message survives all the way to the real `httpx` request unchanged, and that building the actual request URL correctly percent-encodes the newlines (`%0A`) instead of dropping them.
+- **Full suite: 197/197 passing** (see verification output in chat).
+
+**How to verify (no real SMS sent by this step):**
+```
+docker compose exec backend pytest tests/test_otp.py tests/test_auth.py tests/test_sms_provider.py -v
+docker compose exec backend pytest -q   # full suite: 197 passed
+```
+
+**How to test for real (spends real trial credit):**
+1. Open `http://localhost:3000/login` and request an OTP with your **own** real phone number (or the `Invoke-RestMethod` call from earlier entries).
+2. Check `docker compose logs backend --tail 20` for `Sent SMS via Kavenegar to ...`.
+3. Confirm the actual SMS received matches the template exactly, with a 5-digit code in both the Persian and English lines.
+
+**Files / modules:** `backend/app/modules/auth/{otp.py,router.py,sms_templates.py}`, `backend/tests/{conftest.py,test_auth.py,test_otp.py,test_sms_provider.py}`, `frontend/app/(auth)/{login,forgot-password}/page.tsx`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -417,3 +454,4 @@ docker compose exec backend pytest tests/test_sms_provider.py -v
 | 2026-08-07 | Initial full changelog created from owner requests, spec, and git history through `d8c8b18` |
 | 2026-08-07 | Added real Kavenegar SMS integration entry (mock kept as fallback via `SMS_PROVIDER`) |
 | 2026-08-07 | Added Kavenegar sender-line fix + fail-fast startup config check entry |
+| 2026-08-07 | Added 5-digit OTP + official branded SMS template entry |

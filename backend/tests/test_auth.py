@@ -18,7 +18,7 @@ def test_otp_login_happy_path_creates_user_and_returns_tokens(api: TestClient, s
     assert r.json() == {"message": "A verification code has been sent to your phone number."}
 
     code = sms.last_code()
-    assert len(code) == 6 and code.isdigit()
+    assert len(code) == 5 and code.isdigit()
 
     v = api.post("/auth/otp/verify", json={"phone_number": phone, "code": code})
     assert v.status_code == 200
@@ -37,7 +37,7 @@ def test_otp_verify_with_wrong_code_is_rejected(api: TestClient, sms: CapturingS
     phone = random_phone()
     api.post("/auth/otp/request", json={"phone_number": phone})
     real_code = sms.last_code()
-    wrong_code = "000000" if real_code != "000000" else "111111"
+    wrong_code = "00000" if real_code != "00000" else "11111"
 
     r = api.post("/auth/otp/verify", json={"phone_number": phone, "code": wrong_code})
     assert r.status_code == 400

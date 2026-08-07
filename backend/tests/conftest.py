@@ -33,7 +33,7 @@ client = TestClient(app)
 # in the calling test, instead of silently swallowing it.
 celery_app.conf.update(task_always_eager=True, task_eager_propagates=True)
 
-_CODE_RE = re.compile(r"(\d{6})")
+_CODE_RE = re.compile(r"(\d{5})")
 
 
 class CapturingSmsProvider:

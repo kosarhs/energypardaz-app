@@ -17,7 +17,7 @@ import secrets
 from app.core.redis_client import redis_client
 
 OTP_TTL_SECONDS = 300  # 5 minutes
-OTP_LENGTH = 6
+OTP_LENGTH = 5
 
 
 def _otp_key(purpose: str, phone_number: str) -> str:

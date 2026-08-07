@@ -145,7 +145,7 @@ function OtpLoginForm({
         label="کد تایید"
         type="text"
         inputMode="numeric"
-        placeholder="کد ۶ رقمی"
+        placeholder="کد ۵ رقمی"
         value={code}
         onChange={(e) => setCode(e.target.value)}
         autoFocus

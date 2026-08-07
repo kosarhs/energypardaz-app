@@ -42,6 +42,7 @@ from app.modules.auth.schemas import (
     RefreshIn,
     TokenOut,
 )
+from app.modules.auth.sms_templates import build_otp_login_message
 from app.modules.auth.token_denylist import is_token_revoked, revoke_token
 from app.modules.integrations.sms_provider import get_sms_provider
 from app.modules.integrations.sms_provider.kavenegar import SmsSendError
@@ -77,7 +78,7 @@ def request_otp(payload: OTPRequestIn, request: Request, db: Session = Depends(g
     _otp_ip_limiter(_client_ip(request))
 
     code = generate_and_store_otp("login", payload.phone_number)
-    message = f"Your Electricity Platform verification code is: {code}"
+    message = build_otp_login_message(code)
 
     # A brand-new phone number has no `users` row yet (accounts are
     # created on first OTP *verify*, not on request - see verify_otp_code
