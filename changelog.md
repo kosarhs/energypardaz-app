@@ -363,6 +363,33 @@ docker compose exec backend pytest tests/test_sms_provider.py -v
 
 ---
 
+### 2026-08-07 — Kavenegar: required sender line + fail-fast startup check
+
+**Requested:** The very first live test failed with Kavenegar's `412: sender line number is not valid`, because the send request never included a `sender` parameter at all. Owner added the correct line to `.env` as `SMS_SENDER_LINE`. Asked to: (1) send that `sender` param, read from `SMS_SENDER_LINE`, never hardcoded; (2) make a missing/empty `SMS_SENDER_LINE` (while `SMS_PROVIDER=kavenegar`) fail loudly at process **startup**, not silently the next time a user tries to log in; (3) add a mocked test proving `sender` is included; (4) show how to re-test for real.
+
+**Done:**
+- `Settings.SMS_SENDER_LINE` added (`backend/app/core/config.py`); documented in `.env.example` alongside `SMS_PROVIDER`/`SMS_API_KEY`.
+- `KavenegarSmsProvider.send_sms()` now always includes `sender: settings.SMS_SENDER_LINE` in the Kavenegar request params.
+- New `validate_kavenegar_config()` (`.../sms_provider/kavenegar.py`) raises `SmsConfigError` (a subclass of `SmsSendError`, so existing catch sites need no changes) naming every missing/empty required var (`SMS_API_KEY`, `SMS_SENDER_LINE`) by name.
+- New `validate_sms_provider_config()` (`.../sms_provider/__init__.py`) — a no-op for mock mode, calls the Kavenegar check only when `SMS_PROVIDER=kavenegar` is actually selected.
+- Called eagerly at **process startup**, before the app/Celery objects are even built, in both `backend/app/main.py` (API process) and `backend/app/core/celery_app.py` (worker + beat processes, since they're the ones that actually call `send_sms` for most notifications) — a misconfigured container now refuses to start at all, with the exact missing variable name in the crash log, instead of only failing on a real user's login attempt. Verified live: temporarily missing `SMS_SENDER_LINE` crashed `pytest`'s app import with `SmsConfigError: ... SMS_SENDER_LINE`; restoring it and recreating the containers fixed it.
+- 5 new tests in `backend/tests/test_sms_provider.py` (missing-sender-line send failure, missing-vars-by-name message, startup-validator no-op for mock, startup-validator raises for kavenegar, and `sender` param present on a successful send) — full suite: 192/192 passing.
+
+**How to verify (no real SMS sent by this step):**
+```
+docker compose exec backend pytest tests/test_sms_provider.py -v
+```
+
+**How to test for real (spends real trial credit):**
+1. `.env` already has `SMS_PROVIDER=kavenegar`, `SMS_API_KEY`, and now `SMS_SENDER_LINE` set.
+2. Recreate (not just restart) the backend/Celery containers so they pick up the `.env` change: `docker compose up -d --force-recreate backend celery_worker celery_beat`.
+3. Open `http://localhost:3000/login` and request an OTP with your **own** real phone number (or the `Invoke-RestMethod`/`curl` call from the previous entry).
+4. Check `docker compose logs backend --tail 20` for `Sent SMS via Kavenegar to ...`. The real SMS should now arrive since the sender line is included.
+
+**Files / modules:** `backend/app/core/config.py`, `backend/app/modules/integrations/sms_provider/{kavenegar.py,__init__.py}`, `backend/app/main.py`, `backend/app/core/celery_app.py`, `backend/tests/test_sms_provider.py`, `.env.example`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -389,3 +416,4 @@ docker compose exec backend pytest tests/test_sms_provider.py -v
 |---|---|
 | 2026-08-07 | Initial full changelog created from owner requests, spec, and git history through `d8c8b18` |
 | 2026-08-07 | Added real Kavenegar SMS integration entry (mock kept as fallback via `SMS_PROVIDER`) |
+| 2026-08-07 | Added Kavenegar sender-line fix + fail-fast startup config check entry |

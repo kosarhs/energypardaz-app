@@ -6,11 +6,19 @@ Calls Kavenegar's plain "Send" REST endpoint directly via `httpx` (no extra
 SDK dependency needed for one GET call):
 
     GET https://api.kavenegar.com/v1/{API-KEY}/sms/send.json
-        ?receptor={phone}&message={text}
+        ?receptor={phone}&message={text}&sender={line}
 
 Implements the same `SmsProvider` interface as `MockSmsProvider`, so no
 other module (auth, notifications, ...) needs to know or care which one is
 active - see `__init__.py`'s `get_sms_provider()`.
+
+`sender` is mandatory for this Kavenegar account - omitting it doesn't fall
+back to some account default, it's rejected outright with Kavenegar's own
+"412: sender line number is not valid" (this bit us once already: the very
+first live test failed for exactly this reason). `validate_kavenegar_config()`
+below exists so a missing `SMS_SENDER_LINE` (or `SMS_API_KEY`) is caught the
+moment the backend/Celery process starts - see `main.py` / `celery_app.py` -
+instead of only surfacing the first time a real user requests an OTP.
 """
 
 import logging
@@ -59,18 +67,45 @@ class SmsSendError(Exception):
     """Raised whenever a real SMS send fails for any reason (network, HTTP, or a Kavenegar-reported error). Callers decide how to surface this - see auth/router.py (turns it into one generic user-facing error) and notifications/service.py (already catches broad `Exception` and marks the notification 'failed')."""
 
 
+class SmsConfigError(SmsSendError):
+    """Raised when SMS_PROVIDER=kavenegar is selected but required configuration is missing/empty. A subclass of `SmsSendError` so it's caught by the same call sites without any extra handling - but it should normally never actually be raised there, since `validate_kavenegar_config()` is called eagerly at process startup (main.py / celery_app.py) and would have crashed the process already."""
+
+
+# Every env var Kavenegar sending cannot function without. Keep this in
+# sync with `Settings` in `app/core/config.py`.
+_REQUIRED_ENV_VARS: tuple[str, ...] = ("SMS_API_KEY", "SMS_SENDER_LINE")
+
+
+def validate_kavenegar_config() -> None:
+    """
+    Raises `SmsConfigError` naming every missing/empty required env var.
+    Called eagerly at process startup (see `main.py` and `celery_app.py`) so
+    a misconfiguration - e.g. forgetting `SMS_SENDER_LINE`, the actual cause
+    of Kavenegar's "412: sender line number is not valid" - stops the
+    backend/Celery container from starting at all, with a clear message
+    naming exactly which variable is missing, instead of only being
+    discovered the first time a real user requests an OTP.
+    """
+    missing = [name for name in _REQUIRED_ENV_VARS if not (getattr(settings, name, "") or "").strip()]
+    if missing:
+        raise SmsConfigError(
+            "SMS_PROVIDER=kavenegar is set, but the following required environment "
+            f"variable(s) are missing or empty: {', '.join(missing)}. Set them in .env "
+            "and restart the backend/Celery containers."
+        )
+
+
 class KavenegarSmsProvider(SmsProvider):
     def send_sms(self, phone_number: str, message: str) -> None:
-        api_key = (settings.SMS_API_KEY or "").strip()
-        if not api_key:
-            # A missing key is a configuration mistake, not a "the SMS
-            # gateway is having a bad day" situation - fail loudly in the
-            # logs so it doesn't look like a transient/provider-side issue.
-            logger.error("SMS_PROVIDER=kavenegar but SMS_API_KEY is not set.")
-            raise SmsSendError("Kavenegar is selected but SMS_API_KEY is not configured.")
+        # Defense-in-depth: the startup check should already have stopped
+        # the process from ever getting here misconfigured, but this keeps
+        # `send_sms` safe to call even if that check was somehow bypassed.
+        validate_kavenegar_config()
+        api_key = settings.SMS_API_KEY.strip()
+        sender_line = settings.SMS_SENDER_LINE.strip()
 
         url = f"{_BASE_URL}/{api_key}/sms/send.json"
-        params = {"receptor": phone_number, "message": message}
+        params = {"receptor": phone_number, "message": message, "sender": sender_line}
 
         try:
             response = httpx.get(url, params=params, timeout=_TIMEOUT_SECONDS)

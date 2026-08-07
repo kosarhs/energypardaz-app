@@ -34,6 +34,7 @@ from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.bills.router import router as bills_router
 from app.modules.dashboard.router import router as dashboard_router
+from app.modules.integrations.sms_provider import validate_sms_provider_config
 from app.modules.invoices.router import router as invoices_router
 from app.modules.notifications.admin_router import router as notifications_admin_router
 from app.modules.notifications.router import router as notifications_router
@@ -44,6 +45,12 @@ from app.modules.users.router import router as users_router
 from app.modules.wallet.router import router as wallet_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+# Fails the whole process at boot (not on the first login attempt) if the
+# selected SMS provider is missing required configuration - e.g. a missing
+# SMS_SENDER_LINE, which Kavenegar otherwise only reports at send time as
+# "412: sender line number is not valid".
+validate_sms_provider_config()
 
 app = FastAPI(title=settings.APP_NAME)
 

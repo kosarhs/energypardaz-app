@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # Integrations (Phase 1: exactly one provider each, per spec §2)
     SMS_PROVIDER: str = ""
     SMS_API_KEY: str = ""
+    # Kavenegar requires an explicit sender line on every send - omitting it
+    # is rejected with "412: sender line number is not valid", not silently
+    # defaulted to some account-wide line.
+    SMS_SENDER_LINE: str = ""
     PAYMENT_GATEWAY: str = ""
     PAYMENT_GATEWAY_API_KEY: str = ""
 

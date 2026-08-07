@@ -11,7 +11,12 @@ import httpx
 import pytest
 
 import app.modules.integrations.sms_provider as sms_provider_module
-from app.modules.integrations.sms_provider.kavenegar import KavenegarSmsProvider, SmsSendError
+from app.modules.integrations.sms_provider.kavenegar import (
+    KavenegarSmsProvider,
+    SmsConfigError,
+    SmsSendError,
+    validate_kavenegar_config,
+)
 from app.modules.integrations.sms_provider.mock import MockSmsProvider
 
 
@@ -38,22 +43,75 @@ def test_get_sms_provider_returns_kavenegar_when_configured(monkeypatch: pytest.
     assert isinstance(sms_provider_module.get_sms_provider(), KavenegarSmsProvider)
 
 
+def test_validate_kavenegar_config_passes_when_both_vars_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
+
+    validate_kavenegar_config()  # should not raise
+
+
+def test_validate_kavenegar_config_names_the_missing_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "")
+    with pytest.raises(SmsConfigError, match="SMS_SENDER_LINE"):
+        validate_kavenegar_config()
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "")
+    with pytest.raises(SmsConfigError, match="SMS_API_KEY.*SMS_SENDER_LINE"):
+        validate_kavenegar_config()
+
+
+def test_validate_sms_provider_config_is_noop_for_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "")
+    sms_provider_module.validate_sms_provider_config()  # should not raise, nothing configured
+
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "mock")
+    sms_provider_module.validate_sms_provider_config()  # should not raise
+
+
+def test_validate_sms_provider_config_validates_kavenegar_when_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "kavenegar")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "")
+
+    with pytest.raises(SmsConfigError):
+        sms_provider_module.validate_sms_provider_config()
+
+
 def test_kavenegar_send_sms_raises_when_api_key_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
 
     monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "")
-    with pytest.raises(SmsSendError):
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
+    with pytest.raises(SmsConfigError, match="SMS_API_KEY"):
         KavenegarSmsProvider().send_sms("+989120000000", "hello")
 
 
-def test_kavenegar_send_sms_success(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_kavenegar_send_sms_raises_when_sender_line_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
 
     monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "")
+    with pytest.raises(SmsConfigError, match="SMS_SENDER_LINE"):
+        KavenegarSmsProvider().send_sms("+989120000000", "hello")
+
+
+def test_kavenegar_send_sms_success_includes_sender_param(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
 
     def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
         assert "fake-key" in url
-        assert params == {"receptor": "+989120000000", "message": "hello"}
+        assert params == {"receptor": "+989120000000", "message": "hello", "sender": "10008000"}
         return _fake_response({"return": {"status": 200, "message": "OK"}, "entries": [{"messageid": 123}]})
 
     monkeypatch.setattr(kavenegar_module.httpx, "get", fake_get)
@@ -66,6 +124,7 @@ def test_kavenegar_send_sms_raises_friendly_error_on_kavenegar_error_status(monk
     from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
 
     monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
 
     def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
         # 418 = insufficient credit, per Kavenegar's documented error codes.
@@ -81,6 +140,7 @@ def test_kavenegar_send_sms_raises_on_network_error(monkeypatch: pytest.MonkeyPa
     from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
 
     monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_SENDER_LINE", "10008000")
 
     def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
         raise httpx.ConnectTimeout("boom")
