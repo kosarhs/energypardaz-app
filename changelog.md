@@ -1,0 +1,391 @@
+# Changelog — انرژی‌پرداز (Electricity Retail Platform)
+
+> **Living document.** This file records what the project owner asked for, what was built, and the product/technical specifications.  
+> **Maintenance rule:** every time code or behavior in this repository changes, update this file in the same change (new dated entry under [Unreleased] or a dated release section). Do not leave the changelog stale.
+
+---
+
+## How to update this file
+
+1. When you start a new piece of work, add a short bullet under `[Unreleased]` describing the intent.
+2. When the work ships (commit), move those bullets into a dated section (`## YYYY-MM-DD — short title`) with:
+   - **Requested** — what the owner asked for
+   - **Done** — what was implemented
+   - **How to verify** — brief test steps (URLs, accounts, buttons)
+   - **Files / modules** — high-level areas touched
+3. Keep language clear enough for a non-developer owner (plain Persian or English is fine; this file uses English for technical accuracy with Persian UI labels where relevant).
+4. Never delete historical sections — only append.
+
+---
+
+## Project identity
+
+| Item | Value |
+|---|---|
+| Product name (UI) | انرژی‌پرداز |
+| Domain | Electricity retail for industrial/corporate customers in Iran |
+| Power sourcing (business context) | Iran Energy Exchange + bilateral contracts |
+| Spec source of truth | `rules/electricity-platform-spec.md` |
+| Owner working style rules | `rules/CURSOR_RULES.md` |
+| Repo layout | Modular monolith: `backend/` (FastAPI) + `frontend/` (Next.js) + `docker-compose.yml` |
+
+### What the owner wanted (overall)
+
+A full digital self-service platform so industrial customers can:
+
+1. Sign up / log in (SMS OTP + username/password)
+2. Manage electricity bills (“قبض‌های من”)
+3. Buy electricity quickly with time-of-use pricing (“خرید برق”)
+4. Use a wallet, invoices, and payment history
+5. Open support tickets
+6. Receive notifications (including promotional broadcasts)
+7. Admins/staff run a separate back office (users, departments, tickets, finance, pricing, reports, notification campaigns)
+
+**Non-negotiables from the owner/spec:**
+
+- Financial accuracy: money as `Decimal` / `NUMERIC` — never `float`
+- Stateless API (JWT) so the system can scale by adding instances later
+- Heavy work (bulk sends, future PDF/optimizer) via Celery + Redis, not blocking HTTP
+- Pricing editable by admin (config table), not hardcoded forever
+- RBAC enforced on the server, not only by hiding menu items
+- Phase 1 lean; Phase 2 services (bill PDF extraction, purchase optimizer) only as interfaces + mocks for now
+- Owner is **not** a software developer — explanations and test steps must be concrete
+
+---
+
+## Specifications snapshot (Phase 1)
+
+### Technology stack
+
+| Layer | Choice |
+|---|---|
+| Backend | Python 3.11+, FastAPI, SQLAlchemy 2, Alembic |
+| Database | PostgreSQL 15+ |
+| Cache / queue | Redis + Celery (worker + beat) |
+| Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS |
+| Auth | JWT access + refresh + SMS OTP (mock SMS in Phase 1) |
+| Money | Python `Decimal`, Postgres `NUMERIC` |
+| Containers | Docker Compose (`backend`, `frontend`, `postgres`, `redis`, `celery_worker`, `celery_beat`) |
+| API docs | Swagger at `http://localhost:8000/docs` |
+| UI | RTL Persian, IRANSans, shared design system (purple/lilac palette) |
+
+### Roles (RBAC)
+
+| Role | App surface |
+|---|---|
+| `customer`, `org_staff`, `org_approver` | Customer app (`/dashboard`, bills, purchase, wallet, …) |
+| `support_agent` | Staff app — tickets (department-scoped) |
+| `dept_admin` | Staff app — tickets, reports, notification campaigns |
+| `super_admin` | Full staff app — users, departments, finance, pricing, settings, campaigns, … |
+
+Customer and staff experiences are **fully separated** (different nav, different home after login). Staff visiting customer URLs are redirected to `/admin`.
+
+### Phase 1 modules (built)
+
+| Module | Backend | Frontend |
+|---|---|---|
+| Auth | OTP request/verify, login, refresh, logout, forgot/reset password | `/login`, `/forgot-password`, `/reset-password`, `/set-password` |
+| Users / profile | `GET/PATCH /users/me`, password set, `marketing_opt_in` preferences | Profile fields via auth flows; `/notification-settings` |
+| Dashboard | Summary KPIs, consumption & payment history | `/dashboard` |
+| Bills | CRUD user-owned bills | `/bills` |
+| Purchase | Quote + orders + mock pay confirm, TOU pricing from `pricing_config` | `/purchase` |
+| Wallet | Balance, deposit, withdraw (mock gateway), admin approve/reject withdraw | `/wallet` |
+| Invoices | Proforma + PDF | `/invoices` |
+| Transactions | Payment transaction list/filters | `/transactions` |
+| Tickets / departments | Tickets + messages + SLA; admin assign/status | `/support`, `/support/[id]`, `/admin/tickets`, `/admin/departments` |
+| Admin | Users, finance, pricing config, sales/support reports + Excel/PDF export, settings | `/admin/*` |
+| Notifications | Per-user inbox, mark read; auto triggers (OTP, payment, ticket, …) | Bell in customer top nav |
+| Notification campaigns | Admin broadcasts via Celery; channels `in_app` / `push` / `sms`; opt-out for promotional only | `/admin/notifications/campaigns` |
+
+### Phase 2 (hooks only — not productized yet)
+
+- Bill PDF extraction service (interface + mock)
+- Purchase optimization recommender (interface + mock)
+- Multi-user organization accounts UI
+- Second payment gateway / SMS provider failover
+- Kubernetes / heavy infra scale-out
+
+### Local URLs
+
+| Service | URL |
+|---|---|
+| Frontend | `http://localhost:3000` |
+| Backend API / Swagger | `http://localhost:8000` / `http://localhost:8000/docs` |
+| Design preview | `http://localhost:3000/design-preview` |
+
+### Known test accounts (dev)
+
+| Username | Password | Role |
+|---|---|---|
+| `testuser1` | `SuperSecret123` | customer |
+| `adminuser1` | `AdminSecret123` | super_admin |
+| `deptadmin1` | `DeptSecret123` | dept_admin |
+| `supportagent1` | `AgentSecret123` | support_agent |
+
+---
+
+## [Unreleased]
+
+_Nothing pending in this file yet. Add new work here first._
+
+---
+
+## Chronological delivery log
+
+### 2025–2026 — Phase 0: scaffolding
+
+**Requested:** Start the Electricity Platform from the specification: runnable backend + frontend + Docker Compose.
+
+**Done:**
+- FastAPI backend skeleton, Postgres, Redis, Alembic
+- Next.js frontend skeleton
+- `docker-compose.yml` wiring services together
+- Spec and owner rules checked into `rules/`
+
+**Commit:** `dfe2092` Phase 0 scaffolding; `e9d91af` docs (spec + rules)
+
+---
+
+### Auth module
+
+**Requested:** SMS OTP and username/password login with JWT.
+
+**Done:**
+- `POST /auth/otp/request`, `/auth/otp/verify`, `/auth/login`, refresh, logout
+- Forgot / reset password flows
+- Mock SMS provider (codes visible in logs / notifications in dev)
+- Frontend auth pages restyled with the shared design system
+
+**Commits:** `bcbff4c`, `9c458ad`, `386274c`, `604469b` (contrast fix for Tailwind text colors)
+
+---
+
+### Users / profile
+
+**Requested:** Profile after OTP; username/password setup; editable profile fields.
+
+**Done:**
+- `GET/PATCH /users/me`, `POST /users/me/password`
+- Later: `PATCH /users/me/notification-preferences` (`marketing_opt_in`)
+
+**Commits:** `9c458ad`, campaign-related preference work in `563a05f`
+
+---
+
+### Bills
+
+**Requested:** “My Bills” — store subscription/meter labels the user owns.
+
+**Done:** CRUD `GET/POST/PATCH/DELETE /bills` + `/bills` UI
+
+**Commits:** `ce94826`, `74c79d8`
+
+---
+
+### Purchase (quick electricity buy)
+
+**Requested:** Real pricing logic (off-peak / mid-peak / peak), quote, order, payment.
+
+**Done:**
+- Config-driven rates in `pricing_config`
+- `POST /purchase/quote`, order create/list, mock pay + mock confirm
+- Frontend `/purchase` with live total/breakdown
+
+**Commits:** `1d9399e`, `74c79d8`
+
+---
+
+### Wallet
+
+**Requested:** Deposit/withdraw with mock gateway; balance history.
+
+**Done:** Wallet endpoints + mock callback; frontend `/wallet`; admin withdrawal approve/reject under finance
+
+**Commits:** `ec0154f`, `f92072c`, admin finance in `6445302` / `e35d241`
+
+---
+
+### Invoices
+
+**Requested:** Proforma invoices and PDF download.
+
+**Done:** Create proforma, list invoices, PDF blob endpoint; `/invoices` UI
+
+**Commits:** `0290522`, `f92072c`
+
+---
+
+### Transactions
+
+**Requested:** Payment transaction audit trail with filters.
+
+**Done:** `GET /transactions` (+ admin list); `/transactions` UI
+
+**Commits:** `9d80506`, `f92072c`
+
+---
+
+### Support tickets & departments
+
+**Requested:** User tickets with status/priority; admin departments; assign and reply threads.
+
+**Done:**
+- User: list/create tickets, detail + messages
+- Admin: departments CRUD, ticket assign/status/priority, department-scoped access for agents
+- Frontend `/support`, `/support/[id]`, `/admin/tickets`, `/admin/departments`
+
+**Commits:** `37f8229`, `9f552fd`, `e35d241`, RBAC refinements in `f1f1eb1`
+
+---
+
+### Admin panel (back office)
+
+**Requested:** Separate staff experience for users, departments, tickets, finance, pricing, reports — not the same menu as customers.
+
+**Done:**
+- Backend admin aggregations, pricing PATCH, sales/support reports + export
+- Frontend pages under `/admin/*`
+- Full customer vs staff shell split (dark staff sidebar, role-gated nav, redirects)
+- Admin dashboard + system settings page
+
+**Commits:** `6445302`, `72e6ddd`, `e35d241`, `f1f1eb1`
+
+---
+
+### Design system
+
+**Requested:** Consistent branded UI (colors, IRANSans, RTL, shared components).
+
+**Done:**
+- Tailwind theme tokens, Logo, Card/Button/Input/Badge/Tabs/KpiCard, AppShell/Navbar/Sidebar
+- `/design-preview` showcase
+- Fix for Tailwind-merge dropping text color classes on custom font-size utilities
+
+**Commits:** `52afdde`, `604469b`
+
+---
+
+### Dashboard
+
+**Requested:** Customer home with KPIs and charts (inspired by provided mockups).
+
+**Done:** Backend summary + history endpoints; `/dashboard` with Recharts, Persian formatting, auth guard
+
+**Commit:** `51848ba`
+
+---
+
+### Notifications (inbox)
+
+**Requested:** Notification center; mark as read; automatic sends on OTP/payment/ticket events.
+
+**Done:**
+- `GET /notifications`, `PATCH /notifications/{id}/read`
+- Triggers from auth, wallet, purchase, tickets, admin withdrawal approval
+
+**Commit:** `6f32a59`
+
+---
+
+### Notification campaigns (admin broadcasts)
+
+**Requested (backend):** Admins send proactive notifications (discounts, packages) with targeting, scheduling, Celery fan-out, marketing opt-out for promotional only, expiry on CTAs.
+
+**Done:**
+- Table `notification_campaigns`; `campaign_id` / `read_at` on notifications; `marketing_opt_in` on users
+- Admin APIs: create, list+stats, detail, preview, send, delete (draft/scheduled only)
+- Celery `send_campaign` + beat dispatch for due scheduled campaigns
+- Opt-out: promotional skipped when `marketing_opt_in=false`; transactional & announcement always delivered
+- Image upload for campaign banners (`POST .../upload-image`, static `/uploads`)
+- Tests for targeting, opt-out, expiry, upload, rich campaign summary on `GET /notifications`
+
+**Commit:** `563a05f` (+ upload/enrichment pieces finalized with campaigns UI)
+
+---
+
+### Customer notification bell + settings
+
+**Requested:** Bell in customer top nav; unread badge; category accents; rich image+CTA cards; expired greyed CTA; mark read; settings page for promotional opt-out (security/payment always on).
+
+**Done:**
+- `NotificationBell` mounted in customer `AppShell` only
+- Shared `NotificationCard` for bell + admin preview
+- `/notification-settings` with Switch for `marketing_opt_in`
+- Nested `campaign` summary on notification API for rich rendering
+
+**Commit:** `471dd58`
+
+---
+
+### Admin campaigns UI
+
+**Requested:** `/admin/notifications/campaigns` — list with stats, create form (image, CTA page picker not raw URL, channels, target all/role/user, schedule, expiry), preview, send with “~N users” confirmation, delete drafts/scheduled. Safe testing without spamming all customers.
+
+**Done:**
+- Full admin page + `CampaignForm` (default target: single user; “انتخاب خودم”; warn on all-users)
+- Live client preview + API preview modal
+- Send/delete confirmation modals
+- Nav item «کمپین‌های اطلاع‌رسانی» for `dept_admin` / `super_admin`
+- Compose `reload-dir app` so banner uploads do not restart the API (avoids unstyled login page)
+
+**Commit:** `d8c8b18`
+
+---
+
+### 2026-08-07 — Real Kavenegar SMS integration
+
+**Requested:** Replace the mock SMS sender with a real integration to Kavenegar (owner now has a real account with free trial credit). Read the API key from `SMS_API_KEY` (never hardcode it); keep the mock sender available via `SMS_PROVIDER=mock` vs `SMS_PROVIDER=kavenegar` so the owner can switch back anytime without touching code; handle/log Kavenegar failures (insufficient credit, invalid number, network errors, ...) gracefully instead of crashing the OTP request; show exact test steps and warn clearly before any step that spends real (trial) SMS credit.
+
+**Done:**
+- New `KavenegarSmsProvider` (`backend/app/modules/integrations/sms_provider/kavenegar.py`) calls Kavenegar's `GET /v1/{API-KEY}/sms/send.json` REST endpoint directly via `httpx` (no extra SDK dependency). Reads `SMS_API_KEY` from settings/env only.
+- `get_sms_provider()` (`.../sms_provider/__init__.py`) now branches on `SMS_PROVIDER`: `"kavenegar"` → real provider, anything else (empty/`"mock"`/unrecognized) → the existing `MockSmsProvider`, with a warning logged for unrecognized values. No call site elsewhere in the app changed.
+- Kavenegar's own `return.status` error codes (401 bad key, 411 invalid phone, 418 insufficient credit, etc.) are mapped to log messages and raise a new `SmsSendError`; the *specific* business reason is only ever logged server-side, never shown to the end user (avoids leaking "insufficient credit"-type details).
+- `auth/router.py`'s `POST /auth/otp/request` (the one call site that sends SMS directly, for brand-new phone numbers with no `users` row yet) now catches `SmsSendError` and returns a friendly `502` with a generic message instead of a raw crash. The existing `send_notification()` path (used for everyone else — existing-user OTP, password reset, payment/ticket notifications) already caught broad exceptions and marks the notification `"failed"`, so it needed no change.
+- Added the friendly message's Persian translation to `frontend/lib/errors.ts`.
+- New `backend/tests/test_sms_provider.py`: factory switching (mock/kavenegar/unknown), success, missing API key, Kavenegar error status, network error, and the `POST /auth/otp/request` 502 path — all using a monkeypatched `httpx.get` (no real network calls, no real credit spent by the test suite). Full suite: 187/187 passing.
+
+**How to verify (no real SMS sent by this step):**
+```
+docker compose exec backend pytest tests/test_sms_provider.py -v
+```
+
+**How to test for real (spends real trial credit — see warning given to the owner in chat):**
+1. Confirm `.env` has `SMS_PROVIDER=kavenegar` and a real `SMS_API_KEY` (already set by the owner).
+2. Restart the backend so it picks up `.env`: `docker compose restart backend`.
+3. Either open `http://localhost:3000/login` and request an OTP with your **own** real phone number, or call the API directly:
+   ```powershell
+   Invoke-RestMethod -Uri http://localhost:8000/auth/otp/request -Method Post -ContentType "application/json" -Body '{"phone_number": "+989XXXXXXXXX"}'
+   ```
+4. Check `docker compose logs backend --tail 20` for `Sent SMS via Kavenegar to ...` (success) or `Kavenegar send failed ...` (with the specific reason, e.g. insufficient credit / invalid sender line).
+5. The real SMS should arrive on the phone within a few seconds; use the code to call `/auth/otp/verify` (or the login page) as normal.
+
+**Files / modules:** `backend/app/modules/integrations/sms_provider/{kavenegar.py,__init__.py}`, `backend/app/modules/auth/router.py`, `backend/tests/test_sms_provider.py`, `frontend/lib/errors.ts`.
+
+---
+
+## Operational notes learned during build
+
+1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
+2. **Docker Hub 403 / rate limits** can block image rebuilds; reuse existing images (`energypardaz-backend:latest`) and `pip install -r requirements.txt` inside the container when needed.
+3. **Campaign image uploads** are stored under `backend/uploads/` (gitignored) and served at `/uploads/...`.
+4. **Staff accounts do not see the customer notification bell** — to visually test a campaign, target `testuser1` (or any customer) and open the customer app.
+
+---
+
+## Suggested next work (not started unless requested)
+
+- Admin UI polish / campaign edit-after-draft (API currently create → send/delete only)
+- Real payment gateway (replace mock) — SMS is done (Kavenegar), payment gateway is still mock
+- PWA / real push channel
+- Phase 2: wire real bill PDF extraction and purchase optimizer services
+- Organization multi-user accounts UI
+- Load testing before calling Phase 1 “production ready”
+
+---
+
+## Document history
+
+| Date | Change |
+|---|---|
+| 2026-08-07 | Initial full changelog created from owner requests, spec, and git history through `d8c8b18` |
+| 2026-08-07 | Added real Kavenegar SMS integration entry (mock kept as fallback via `SMS_PROVIDER`) |

@@ -1,0 +1,32 @@
+---
+description: Keep changelog.md updated whenever the project changes
+alwaysApply: true
+---
+
+# Update changelog.md on every project change
+
+The file `changelog.md` at the repository root is the living project history for the owner (who is not a software developer).
+
+## Required behavior
+
+Whenever you change this project in a way that affects product behavior, APIs, schema, UI, Docker/ops, or documentation the owner relies on:
+
+1. **Update `changelog.md` in the same session** (same commit when the user asks to commit).
+2. Put in-progress notes under `## [Unreleased]`.
+3. When work is finished, add a dated section:
+   - `## YYYY-MM-DD — short title`
+   - **Requested** / **Done** / **How to verify** / **Files / modules**
+4. **Never delete or rewrite** older chronological sections; only append or clarify.
+5. Keep explanations plain enough for a non-developer (see `rules/CURSOR_RULES.md`).
+
+## When you may skip
+
+- Pure formatting/whitespace with no behavior change
+- Exploring/reading with no edits
+- Changing only local ignore/cache artifacts that are not product-facing
+
+If unsure whether a change is product-facing, **update the changelog**.
+
+## Spec relationship
+
+`rules/electricity-platform-spec.md` remains the architectural source of truth. If a change updates the spec, mention that in the changelog entry as well.

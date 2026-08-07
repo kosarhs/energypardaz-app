@@ -1,0 +1,116 @@
+"""
+Unit tests for the SMS provider factory and the real Kavenegar adapter.
+
+These do NOT call the real Kavenegar API (that would cost real trial
+credit and require network access) - `httpx.get` is monkeypatched to
+return canned responses, exactly like Kavenegar's documented JSON shape at
+https://kavenegar.com/rest.html.
+"""
+
+import httpx
+import pytest
+
+import app.modules.integrations.sms_provider as sms_provider_module
+from app.modules.integrations.sms_provider.kavenegar import KavenegarSmsProvider, SmsSendError
+from app.modules.integrations.sms_provider.mock import MockSmsProvider
+
+
+def _fake_response(json_body: dict, status_code: int = 200) -> httpx.Response:
+    return httpx.Response(status_code, json=json_body, request=httpx.Request("GET", "https://api.kavenegar.com/x"))
+
+
+def test_get_sms_provider_defaults_to_mock_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "")
+    assert isinstance(sms_provider_module.get_sms_provider(), MockSmsProvider)
+
+
+def test_get_sms_provider_falls_back_to_mock_for_unknown_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "some_other_gateway")
+    assert isinstance(sms_provider_module.get_sms_provider(), MockSmsProvider)
+
+
+def test_get_sms_provider_returns_kavenegar_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "kavenegar")
+    assert isinstance(sms_provider_module.get_sms_provider(), KavenegarSmsProvider)
+
+    # Case-insensitive, matches the ".strip().lower()" in the factory.
+    monkeypatch.setattr(sms_provider_module.settings, "SMS_PROVIDER", "Kavenegar")
+    assert isinstance(sms_provider_module.get_sms_provider(), KavenegarSmsProvider)
+
+
+def test_kavenegar_send_sms_raises_when_api_key_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "")
+    with pytest.raises(SmsSendError):
+        KavenegarSmsProvider().send_sms("+989120000000", "hello")
+
+
+def test_kavenegar_send_sms_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+
+    def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
+        assert "fake-key" in url
+        assert params == {"receptor": "+989120000000", "message": "hello"}
+        return _fake_response({"return": {"status": 200, "message": "OK"}, "entries": [{"messageid": 123}]})
+
+    monkeypatch.setattr(kavenegar_module.httpx, "get", fake_get)
+
+    # Should not raise.
+    KavenegarSmsProvider().send_sms("+989120000000", "hello")
+
+
+def test_kavenegar_send_sms_raises_friendly_error_on_kavenegar_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+
+    def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
+        # 418 = insufficient credit, per Kavenegar's documented error codes.
+        return _fake_response({"return": {"status": 418, "message": "Insufficient credit"}})
+
+    monkeypatch.setattr(kavenegar_module.httpx, "get", fake_get)
+
+    with pytest.raises(SmsSendError):
+        KavenegarSmsProvider().send_sms("+989120000000", "hello")
+
+
+def test_kavenegar_send_sms_raises_on_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.modules.integrations.sms_provider import kavenegar as kavenegar_module
+
+    monkeypatch.setattr(kavenegar_module.settings, "SMS_API_KEY", "fake-key")
+
+    def fake_get(url: str, params: dict, timeout: float) -> httpx.Response:
+        raise httpx.ConnectTimeout("boom")
+
+    monkeypatch.setattr(kavenegar_module.httpx, "get", fake_get)
+
+    with pytest.raises(SmsSendError):
+        KavenegarSmsProvider().send_sms("+989120000000", "hello")
+
+
+def test_otp_request_returns_friendly_error_when_sms_provider_fails_for_new_phone_number(
+    api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    A brand-new phone number (no `users` row yet) sends SMS directly from
+    auth/router.py, bypassing `send_notification()`'s broad try/except - so
+    this path needs its own error handling to avoid a raw 500.
+    """
+    import app.modules.auth.router as auth_router_module
+    from tests.conftest import random_phone
+
+    class AlwaysFailsProvider:
+        def send_sms(self, phone_number: str, message: str) -> None:
+            raise SmsSendError("Kavenegar error 418: Insufficient credit")
+
+    monkeypatch.setattr(auth_router_module, "get_sms_provider", lambda: AlwaysFailsProvider())
+
+    r = api.post("/auth/otp/request", json={"phone_number": random_phone()})
+    assert r.status_code == 502
+    # The business-specific reason (e.g. "insufficient credit") must never
+    # leak to the end user - only a single generic, friendly message.
+    assert "insufficient credit" not in r.json()["detail"].lower()
+    assert "credit" not in r.json()["detail"].lower()

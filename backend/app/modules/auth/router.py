@@ -44,6 +44,7 @@ from app.modules.auth.schemas import (
 )
 from app.modules.auth.token_denylist import is_token_revoked, revoke_token
 from app.modules.integrations.sms_provider import get_sms_provider
+from app.modules.integrations.sms_provider.kavenegar import SmsSendError
 from app.modules.notifications.models import NotificationChannel
 from app.modules.notifications.service import send_notification
 from app.modules.users.models import User, UserRole
@@ -93,7 +94,18 @@ def request_otp(payload: OTPRequestIn, request: Request, db: Session = Depends(g
             message=message,
         )
     else:
-        get_sms_provider().send_sms(payload.phone_number, message)
+        try:
+            get_sms_provider().send_sms(payload.phone_number, message)
+        except SmsSendError:
+            # The provider already logged the specific reason (invalid
+            # number, insufficient credit, network error, ...) - the caller
+            # only ever sees one generic message, both to avoid leaking
+            # provider/business details and because there's nothing they
+            # can do about most of these reasons anyway.
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to send verification code. Please try again in a moment.",
+            )
 
     return MessageOut(message="A verification code has been sent to your phone number.")
 
