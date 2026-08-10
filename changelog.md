@@ -427,6 +427,56 @@ docker compose exec backend pytest -q   # full suite: 197 passed
 
 ---
 
+### 2026-08-10 — Zarinpal step 1: sandbox config setup
+
+**Requested:** Config-only first step of a 5-step real Zarinpal integration: generate a `PAYMENT_GATEWAY_MERCHANT_ID` (a random 36-char UUID, safe for Zarinpal's sandbox, which doesn't validate it against a real account), set `PAYMENT_GATEWAY_MODE=sandbox` in `.env`, and add a small config helper resolving Zarinpal's sandbox (`https://sandbox.zarinpal.com`) vs production (`https://api.zarinpal.com`) base URLs — no payment request/verify logic yet. A tiny test confirming sandbox-mode resolution, then commit and stop.
+
+**Done:**
+- `.env` already had a generated `PAYMENT_GATEWAY_MERCHANT_ID` and `PAYMENT_GATEWAY_MODE=sandbox` set (from an earlier interrupted session — see the owner's new "Unstable Connection" rule below); this step formalizes and commits the actual config-resolution code around them.
+- New `backend/app/modules/integrations/payment_gateway/config.py` — `resolve_zarinpal_urls(mode=None)` returns a `ZarinpalUrls(request_url, verify_url, startpay_base_url)` for `"sandbox"`/`"production"` (raises `ValueError` on anything else, so a typo'd `PAYMENT_GATEWAY_MODE` is caught immediately), plus `get_zarinpal_mode()`/`get_zarinpal_merchant_id()` helpers reading straight from `settings`. Zero HTTP calls in this file.
+- `Settings` (`backend/app/core/config.py`) gained `PAYMENT_GATEWAY_MERCHANT_ID` and `PAYMENT_GATEWAY_MODE` (default `"sandbox"`); `.env.example` documents both plus the existing `PAYMENT_GATEWAY` switch.
+- New `backend/app/modules/integrations/payment_gateway/config.py` rule addition to `rules/CURSOR_RULES.md`: since the owner's internet connection is unstable and can drop mid-task, big features must now be built and **committed** in small, independently-working steps instead of one long uncommitted session — this Zarinpal integration is being run exactly that way (5 small steps, one commit each).
+- New `backend/tests/test_payment_gateway_config.py` — 6 tests: sandbox mode resolves to sandbox URLs, production mode resolves to production URLs (including the StartPay-is-a-different-subdomain quirk), mode matching is case-insensitive, an invalid mode raises `ValueError`, missing mode defaults to `"sandbox"`, and the merchant ID getter trims whitespace.
+
+**How to verify:**
+```
+docker compose exec backend pytest tests/test_payment_gateway_config.py -v
+```
+All 6 pass. No real network calls, no SMS/payment credit used.
+
+**Files / modules:** `backend/app/modules/integrations/payment_gateway/config.py`, `backend/app/core/config.py`, `.env.example`, `backend/tests/test_payment_gateway_config.py`, `rules/CURSOR_RULES.md`.
+
+---
+
+### 2026-08-10 — Zarinpal step 2: payment request creation for wallet deposit
+
+**Requested:** Using step 1's config helper, call Zarinpal's real sandbox request endpoint for the **wallet deposit** flow only (`POST /wallet/deposit`) — get an `authority`, store it on the pending `wallet_transaction`, and return the real Zarinpal `StartPay` redirect URL. Purchase orders explicitly left for a later step; callback/verify explicitly left for a later step. A mocked test proving the request/response wiring, then a Swagger walkthrough, then commit and stop.
+
+**Done:**
+- New `backend/app/modules/integrations/payment_gateway/zarinpal.py` — `ZarinpalPaymentGateway.create_payment_redirect()` calls `POST {request_url}` (from step 1's `resolve_zarinpal_urls()`) with `merchant_id`, `amount` (Toman, Zarinpal's `"IRT"` currency — no Rial conversion needed), `description`, and a `callback_url` built from `FRONTEND_BASE_URL` + a caller-supplied `callback_path`; on success (`code == 100`) returns `(f"{startpay_base_url}/{authority}", authority)`. On any failure (network error, non-JSON response, or a Zarinpal-reported rejection) it logs the real reason and raises `PaymentGatewayError`/`PaymentConfigError` — never a raw crash. `verify_payment()` is implemented too (needed to satisfy the shared interface cleanly) but **is not called from anywhere yet** — that's step 3.
+- `get_payment_gateway()` (`.../payment_gateway/__init__.py`) now actually returns `ZarinpalPaymentGateway()` when `PAYMENT_GATEWAY=zarinpal` (previously always returned the mock, regardless of the setting) — an unrecognized value logs a warning and falls back to mock rather than crashing. New `validate_payment_gateway_config()`, called eagerly at startup in `main.py`/`celery_app.py` (same fail-fast pattern as Kavenegar SMS), refuses to start if `PAYMENT_GATEWAY=zarinpal` is selected but `PAYMENT_GATEWAY_MERCHANT_ID` is missing.
+- **Found and fixed a real bug while wiring this up:** the shared `PaymentGateway` interface (`base.py`) had already been extended with a required `callback_path` keyword argument (needed so Zarinpal knows where to send the user's browser back), but neither `wallet/router.py`'s `POST /wallet/deposit` nor `purchase/router.py`'s `POST /purchase/orders/{id}/pay` had been updated to pass it — every deposit and every order-pay call was crashing with `TypeError: missing 1 required keyword-only argument: 'callback_path'` even under the mock gateway. Fixed both call sites (purchase just gets a minimal fix to stop the crash — its real Zarinpal wiring is a later, separate step). `MockPaymentGateway` was updated to match the new interface shape too.
+- `POST /wallet/deposit` now catches `PaymentGatewayError`/`PaymentConfigError` and returns a friendly `502` ("Unable to start the payment...") instead of a raw `500` — same pattern as the Kavenegar OTP-send error handling — with a matching Persian translation added to `frontend/lib/errors.ts`.
+- **Test-suite safety net:** `.env` now has `PAYMENT_GATEWAY=zarinpal` for real manual testing, which would otherwise make every wallet/purchase test in the suite hit the real Zarinpal sandbox over the network. Added an autouse `_default_payment_gateway_is_mock` fixture in `conftest.py` that forces the mock gateway for every test by default; only the new Zarinpal-specific tests explicitly opt back into `zarinpal` mode and mock the outgoing `httpx.post` call themselves.
+- New `backend/tests/test_zarinpal_payment_gateway.py` — mocks `httpx.post` and confirms `POST /wallet/deposit` sends the correct merchant ID/amount/currency to the real sandbox request URL, stores the returned authority as `gateway_ref` on the transaction, and returns the exact `https://sandbox.zarinpal.com/pg/StartPay/{authority}` redirect URL; a second test confirms a Zarinpal-side rejection surfaces as a `502`, not a crash.
+- **Full suite: 205/205 passing**, including the 3 wallet tests that had been silently broken by the `callback_path` bug above.
+
+**How to verify (no real credit spent — the HTTP call is mocked):**
+```
+docker compose exec backend pytest tests/test_payment_gateway_config.py tests/test_zarinpal_payment_gateway.py tests/test_wallet_endpoints.py -v
+docker compose exec backend pytest -q   # full suite: 205 passed
+```
+
+**How to manually confirm a real sandbox redirect URL in Swagger (no real card/money involved — Zarinpal's sandbox always "succeeds" with fake payments):**
+1. `.env` already has `PAYMENT_GATEWAY=zarinpal`, `PAYMENT_GATEWAY_MODE=sandbox`, and a `PAYMENT_GATEWAY_MERCHANT_ID` set — recreate the backend so it picks them up: `docker compose up -d --force-recreate backend`.
+2. Open `http://localhost:8000/docs`, log in via `POST /auth/otp/request` + `POST /auth/otp/verify` with a test phone number, then click **Authorize** and paste the `access_token`.
+3. Call `POST /wallet/deposit` with e.g. `{"amount": "50000"}`.
+4. The response's `redirect_url` should look like `https://sandbox.zarinpal.com/pg/StartPay/<a long authority string>` — that's a real Zarinpal sandbox authority, not a fake mock one. You don't need to open it yet (that's for a later step once the callback page exists).
+
+**Files / modules:** `backend/app/modules/integrations/payment_gateway/{zarinpal.py,__init__.py,base.py,mock.py}`, `backend/app/modules/wallet/router.py`, `backend/app/modules/purchase/router.py`, `backend/app/{main.py,core/celery_app.py}`, `backend/tests/{conftest.py,test_zarinpal_payment_gateway.py}`, `frontend/lib/errors.ts`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -439,7 +489,7 @@ docker compose exec backend pytest -q   # full suite: 197 passed
 ## Suggested next work (not started unless requested)
 
 - Admin UI polish / campaign edit-after-draft (API currently create → send/delete only)
-- Real payment gateway (replace mock) — SMS is done (Kavenegar), payment gateway is still mock
+- Zarinpal steps 3-5: callback/verify for wallet deposits, then wiring purchase orders to the real gateway, then a frontend `/payment/callback` landing page
 - PWA / real push channel
 - Phase 2: wire real bill PDF extraction and purchase optimizer services
 - Organization multi-user accounts UI
@@ -455,3 +505,4 @@ docker compose exec backend pytest -q   # full suite: 197 passed
 | 2026-08-07 | Added real Kavenegar SMS integration entry (mock kept as fallback via `SMS_PROVIDER`) |
 | 2026-08-07 | Added Kavenegar sender-line fix + fail-fast startup config check entry |
 | 2026-08-07 | Added 5-digit OTP + official branded SMS template entry |
+| 2026-08-10 | Added Zarinpal step 1 (sandbox config setup) and step 2 (wallet deposit payment request creation) entries |
