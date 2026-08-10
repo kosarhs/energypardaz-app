@@ -119,6 +119,24 @@ skipped or "simplified away," even under time pressure:
 - Where practical, add automated tests, and explain in plain language what
   each test checks and why it matters.
 
+## Unstable Connection — Work in Small, Saved Increments
+
+The owner's internet connection is unstable and long tasks sometimes get
+interrupted mid-stream. To reduce lost work:
+
+- Break any multi-part task into small, independently-completable steps.
+- After finishing each individual step (a working, tested piece — even a
+  small one), stage and commit it immediately with a clear message, before
+  moving on to the next step. Do not wait until an entire multi-step feature
+  is finished to make a single large commit.
+- If a task naturally has more than 2-3 distinct parts, explicitly list the
+  steps first and pause for confirmation after each one rather than running
+  through all of them in one long uninterrupted turn.
+- At the start of any new session, if you're unsure whether the previous task
+  finished, run `git status`/`git log` and check the actual file contents
+  before assuming — don't assume a task is complete or incomplete without
+  checking.
+
 ## Definition of Done — Self-Verification is Mandatory
 
 The owner cannot read code to verify correctness himself, so **you must verify

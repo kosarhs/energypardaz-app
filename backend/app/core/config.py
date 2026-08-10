@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # runs on http://localhost:3000 by default.
     CORS_ORIGINS: str = "http://localhost:3000"
 
+    # Base URL of the frontend itself (no trailing slash) - used to build
+    # payment gateway callback/redirect URLs (e.g. Zarinpal's CallbackURL).
+    # The gateway redirects the user's BROWSER here after payment, not to
+    # this backend directly - see integrations/payment_gateway/zarinpal.py.
+    FRONTEND_BASE_URL: str = "http://localhost:3000"
+
     # Integrations (Phase 1: exactly one provider each, per spec §2)
     SMS_PROVIDER: str = ""
     SMS_API_KEY: str = ""
@@ -43,6 +49,14 @@ class Settings(BaseSettings):
     SMS_SENDER_LINE: str = ""
     PAYMENT_GATEWAY: str = ""
     PAYMENT_GATEWAY_API_KEY: str = ""
+    # Required when PAYMENT_GATEWAY=zarinpal - Zarinpal's sandbox accepts
+    # any well-formed 36-char UUID here (no real account needed); switch to
+    # a real merchant ID from the Zarinpal panel before going live.
+    PAYMENT_GATEWAY_MERCHANT_ID: str = ""
+    # "sandbox" (fake payments, always safe to test) or "production" (real
+    # money) - controls which Zarinpal base domain every request hits. See
+    # integrations/payment_gateway/zarinpal.py.
+    PAYMENT_GATEWAY_MODE: str = "sandbox"
 
     # Feature/mode flags (see spec §9 and §12)
     PRICE_ENGINE_MODE: str = "config_driven"
