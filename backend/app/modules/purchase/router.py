@@ -147,7 +147,12 @@ def pay_order(
     db.refresh(order)
 
     gateway = get_payment_gateway()
-    redirect_url, gateway_ref = gateway.create_payment_redirect(order.id, order.calculated_price)
+    redirect_url, gateway_ref = gateway.create_payment_redirect(
+        order.id,
+        order.calculated_price,
+        callback_path=f"/payment/callback?kind=order&ref={order.id}",
+        description=f"Order {order.id}",
+    )
 
     record_payment_transaction(
         db,

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 import app.modules.auth.router as auth_router_module
 import app.modules.notifications.service as notifications_service_module
 from app.core.celery_app import celery_app
+from app.core.config import settings
 from app.core.redis_client import redis_client
 from app.db.session import SessionLocal
 from app.main import app
@@ -64,6 +65,20 @@ def _reset_rate_limits():
     """
     for key in redis_client.scan_iter(match="ratelimit:*"):
         redis_client.delete(key)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _default_payment_gateway_is_mock(monkeypatch: pytest.MonkeyPatch):
+    """
+    The real `.env` now sets PAYMENT_GATEWAY=zarinpal for manual sandbox
+    testing (see integrations/payment_gateway) - but the general test suite
+    must stay deterministic and make zero real network calls by default.
+    Dedicated Zarinpal tests override this explicitly (and mock the
+    outgoing HTTP call themselves) - see test_payment_gateway_config.py and
+    test_zarinpal_payment_gateway.py.
+    """
+    monkeypatch.setattr(settings, "PAYMENT_GATEWAY", "")
     yield
 
 

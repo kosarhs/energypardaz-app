@@ -1,15 +1,14 @@
 """
-Fake payment gateway for local development.
+Fake payment gateway for local development and the automated test suite.
 
-No real payment gateway account has been chosen/paid for yet (see spec §13
-checklist - "Final payment gateway ... chosen, API credentials obtained").
-This just logs the request and returns a fake URL + fake reference instead
-of real ones, so the rest of the flow (order/wallet status transitions, a
-future webhook callback, `payment_transactions` audit rows, frontend
-"redirect to gateway" step) can be built and tested against a predictable
-mock now - exactly like `MockSmsProvider` for OTP codes. Swap this for a
-real adapter here once a gateway is chosen - no other code needs to
-change, since everything else only talks to the `PaymentGateway` interface.
+Returns a fake, non-resolvable URL + fake reference instead of talking to
+any real gateway, so the mock-only dev endpoints
+(`POST /wallet/transactions/{id}/mock-callback`,
+`POST /purchase/orders/{id}/mock-confirm-payment` - see those routers) can
+resolve a payment attempt by hand, without ever making a network call.
+`verify_payment` always reports success, since nothing meaningful can be
+verified for a fake payment - real verification only happens with
+`ZarinpalPaymentGateway` (see zarinpal.py).
 """
 
 import logging
@@ -25,12 +24,24 @@ logger = logging.getLogger("payment_gateway")
 class MockPaymentGateway(PaymentGateway):
     name = "mock"
 
-    def create_payment_redirect(self, order_id: UUID, amount_toman: Decimal) -> tuple[str, str]:
+    def create_payment_redirect(
+        self,
+        reference_id: UUID,
+        amount_toman: Decimal,
+        *,
+        callback_path: str,
+        description: str = "",
+    ) -> tuple[str, str]:
         gateway_ref = f"MOCK-{secrets.token_hex(6).upper()}"
         logger.info(
-            "[MOCK PAYMENT GATEWAY] redirect requested for %s, amount %s Toman, ref %s",
-            order_id,
+            "[MOCK PAYMENT GATEWAY] redirect requested for %s, amount %s Toman, ref %s (callback_path=%s)",
+            reference_id,
             amount_toman,
             gateway_ref,
+            callback_path,
         )
-        return f"https://fake-payment-gateway.local/pay/{order_id}", gateway_ref
+        return f"https://fake-payment-gateway.local/pay/{reference_id}", gateway_ref
+
+    def verify_payment(self, gateway_ref: str, amount_toman: Decimal) -> tuple[bool, str]:
+        logger.info("[MOCK PAYMENT GATEWAY] verify requested for ref %s, amount %s - always succeeds", gateway_ref, amount_toman)
+        return True, "MOCK-VERIFIED"

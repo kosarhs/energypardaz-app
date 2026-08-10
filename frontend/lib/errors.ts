@@ -50,6 +50,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "target_value must be a valid user id.": "شناسه کاربر نامعتبر است.",
   "Unable to send verification code. Please try again in a moment.":
     "ارسال پیامک کد تأیید با مشکل مواجه شد. لطفاً چند لحظه دیگر دوباره تلاش کنید.",
+  "Unable to start the payment. Please try again in a moment.":
+    "شروع فرآیند پرداخت با مشکل مواجه شد. لطفاً چند لحظه دیگر دوباره تلاش کنید.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";

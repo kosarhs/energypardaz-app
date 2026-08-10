@@ -5,8 +5,8 @@ Real routers are added and included here one module at a time. So far:
 - `auth` (§7): SMS OTP + username/password login, tokens, password reset.
 - `users` (§7 "Profile"): view/edit your own profile.
 - `bills` (§7 "Bills"): save/edit/remove your own electricity subscriptions.
-- `purchase` (§7 "Purchase"): time-of-use price quotes, orders, stub pay.
-- `wallet` (§7 "Wallet"): balance, deposit/withdraw, mock gateway callback.
+- `purchase` (§7 "Purchase"): time-of-use price quotes, orders, mock pay stub.
+- `wallet` (§7 "Wallet"): balance, deposit/withdraw, real Zarinpal payment requests.
 - `invoices` (§7 "Invoices"): proforma invoices + on-demand PDF download.
 - `transactions` (§7 "Transactions"): filterable payment-gateway audit log.
 - `tickets` (§7 "Tickets"): support ticketing, threaded replies, admin routing.
@@ -34,6 +34,7 @@ from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.bills.router import router as bills_router
 from app.modules.dashboard.router import router as dashboard_router
+from app.modules.integrations.payment_gateway import validate_payment_gateway_config
 from app.modules.integrations.sms_provider import validate_sms_provider_config
 from app.modules.invoices.router import router as invoices_router
 from app.modules.notifications.admin_router import router as notifications_admin_router
@@ -51,6 +52,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # SMS_SENDER_LINE, which Kavenegar otherwise only reports at send time as
 # "412: sender line number is not valid".
 validate_sms_provider_config()
+
+# Same idea for the payment gateway - e.g. a missing PAYMENT_GATEWAY_
+# MERCHANT_ID would otherwise only surface the first time a real user
+# tries to pay.
+validate_payment_gateway_config()
 
 app = FastAPI(title=settings.APP_NAME)
 

@@ -25,13 +25,15 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.modules.integrations.payment_gateway import validate_payment_gateway_config
 from app.modules.integrations.sms_provider import validate_sms_provider_config
 
-# Same startup-time check as `main.py` - the worker/beat processes are the
+# Same startup-time checks as `main.py` - the worker/beat processes are the
 # ones that actually call `send_sms` for most notifications (see
-# `notifications/service.py`), so they need this guard just as much as the
-# API process does.
+# `notifications/service.py`), so they need these guards just as much as
+# the API process does.
 validate_sms_provider_config()
+validate_payment_gateway_config()
 
 celery_app = Celery(
     "electricity_platform",

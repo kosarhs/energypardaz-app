@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.modules.integrations.payment_gateway import get_payment_gateway
+from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError, PaymentGatewayError
 from app.modules.notifications.models import NotificationChannel
 from app.modules.notifications.service import send_notification
 from app.modules.transactions.models import PaymentRelatedType, PaymentTransactionStatus
@@ -98,7 +99,22 @@ def deposit(
     txn = start_deposit(db, wallet, payload.amount)
 
     gateway = get_payment_gateway()
-    redirect_url, gateway_ref = gateway.create_payment_redirect(txn.id, txn.amount)
+    try:
+        redirect_url, gateway_ref = gateway.create_payment_redirect(
+            txn.id,
+            txn.amount,
+            callback_path=f"/payment/callback?kind=wallet_topup&ref={txn.id}",
+            description=f"Wallet top-up - {txn.amount:,.0f} Toman",
+        )
+    except (PaymentGatewayError, PaymentConfigError):
+        # The gateway already logged the specific reason (invalid merchant
+        # ID, network error, gateway-reported rejection, ...) - the caller
+        # only ever sees one generic message, same pattern as
+        # auth/router.py's SmsSendError handling for OTP sending.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to start the payment. Please try again in a moment.",
+        )
     txn.gateway_ref = gateway_ref
     db.commit()
     db.refresh(txn)
