@@ -526,6 +526,18 @@ Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancel
 
 ---
 
+### 2026-08-10 — Zarinpal sandbox integration: final review
+
+**Requested:** A short final review pass — confirm `PAYMENT_GATEWAY_MODE` can switch to `production` via `.env` alone (no hardcoded sandbox URLs), add one summary changelog entry, commit.
+
+**Summary of the full Zarinpal integration** (spanning the several entries above): real Zarinpal REST API v4 support for both **wallet top-ups** and **quick-purchase orders**, replacing the old always-mock gateway. Flow: `POST /wallet/deposit` or `POST /purchase/orders/{id}/pay` creates a payment request with Zarinpal and gets back an `authority` + `StartPay` redirect URL; the user's browser is sent there, pays (or cancels) on Zarinpal's own page, and is redirected back to the frontend's `/payment/callback` page; that page calls `POST .../verify-payment`, which confirms the outcome **server-to-server** with Zarinpal (never trusting the browser's own `Status` query param) before crediting the wallet or marking the order paid. Idempotent by construction — a repeat verify call for an already-resolved payment returns the existing outcome instead of re-crediting. All confirmed with real (fake-money) sandbox payments for both success and cancelled/failed cases, plus 20 automated tests across `test_zarinpal_payment_gateway.py` and `test_payment_verify.py`.
+
+**Reviewed:** searched the whole backend and frontend for any hardcoded `zarinpal.com` URL. The only three literal domain strings in the codebase are the mode-keyed dictionaries in `payment_gateway/config.py` (`resolve_zarinpal_urls()`); every other reference is either a docstring/comment or a fresh call to that function. Both `create_payment_redirect()` and `verify_payment()` in `zarinpal.py` call `resolve_zarinpal_urls()` on every invocation (no cached/module-level URL), so setting `PAYMENT_GATEWAY_MODE=production` in `.env` and restarting the backend is the **only** step needed to point at Zarinpal's real production domains (`api.zarinpal.com` / `payment.zarinpal.com`) — no code change required. Nothing was changed in this step (review only); full suite not re-run since no issue was found.
+
+**Files / modules:** `changelog.md` only.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -557,3 +569,4 @@ Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancel
 | 2026-08-10 | Added Zarinpal step 1 (sandbox config setup) and step 2 (wallet deposit payment request creation) entries |
 | 2026-08-10 | Added missing payment callback page fix entry |
 | 2026-08-10 | Added real Zarinpal wallet+order verify-payment entry (idempotency verified) |
+| 2026-08-10 | Added Zarinpal final-review entry (production switch confirmed, no code changes) |
