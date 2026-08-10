@@ -477,6 +477,26 @@ docker compose exec backend pytest -q   # full suite: 205 passed
 
 ---
 
+### 2026-08-10 — Fix: missing frontend payment callback page (404 after real Zarinpal payment)
+
+**Requested:** After a real Zarinpal sandbox payment, the user's browser was redirected to `http://localhost:3000/payment/callback?...` and got a 404, because that frontend route never existed. Scoped, small fix: (1) confirm whether the backend already has a real verify flow, (2) add exactly one frontend page at `frontend/app/payment/callback` that reads `kind`/`ref`/`Authority`/`Status`, resolves the payment, shows a Persian success/failure message, and redirects to the relevant page after ~2s, (3) don't touch unrelated files or re-run the full suite, (4) test once with a real sandbox payment, (5) commit as "Fix: add missing frontend payment callback page".
+
+**Done:**
+- **Confirmed: no real Zarinpal verify endpoint exists yet** (that's a separate, not-yet-built step) — only the pre-existing DEV/TEST endpoints `POST /purchase/orders/{id}/mock-confirm-payment` and `POST /wallet/transactions/{id}/mock-callback`. Since this fix was scoped to *one frontend page only* (no backend changes), the new page uses those existing mock endpoints as a bridge, driven by Zarinpal's own `Status=OK`/`NOK` redirect param.
+- ⚠️ **Known limitation, called out in a code comment on the new page:** trusting the browser's own `Status` query param instead of asking Zarinpal server-to-server is not secure against a forged callback URL — this is explicitly a temporary bridge to stop the 404, not the real verification. Building the real `verify_payment()` call (already implemented in `zarinpal.py` from the step-2 work, just never wired into a route) into a proper backend callback endpoint is separate follow-up work.
+- New `frontend/app/payment/callback/page.tsx`: reads `kind`, `ref`, `Status` from the URL, calls `mockConfirmPayment` (kind=`order`) or `mockWalletCallback` (kind=`wallet_topup`) accordingly, shows a centered Persian success/failure/processing card (shared `AuthShell` + `lucide-react` icons), then redirects to `/purchase` or `/wallet` after 2 seconds. Wrapped in a `<Suspense>` boundary as Next.js requires for `useSearchParams()`.
+- **Found during testing:** the Next.js dev server didn't pick up the brand-new route file until the frontend container was restarted (`docker compose restart frontend`) — a first request still 404'd right after creating the file. Not a bug in the page itself, just a dev-server quirk worth remembering next time a new route is added.
+
+**How to verify (real sandbox payment, no real money — Zarinpal sandbox always "succeeds" with fake money):**
+1. Log in as `testuser1` / `SuperSecret123`, go to `/wallet`, deposit e.g. 50,000 Toman.
+2. Complete the fake payment on the Zarinpal sandbox page.
+3. Confirm the browser lands on `/payment/callback?...` showing "پرداخت موفق" (not a 404), then auto-redirects to `/wallet` after ~2 seconds with the new transaction showing "موفق" (success) and the balance updated.
+4. Verified live end-to-end exactly this way: deposit → Zarinpal sandbox StartPay → callback page rendered "پرداخت موفق" → auto-redirected to `/wallet` → balance went from 50,000 to 100,000 Toman with the transaction marked "موفق".
+
+**Files / modules:** `frontend/app/payment/callback/page.tsx` (new file only — nothing else touched, full test suite not re-run per the request's scope).
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -506,3 +526,4 @@ docker compose exec backend pytest -q   # full suite: 205 passed
 | 2026-08-07 | Added Kavenegar sender-line fix + fail-fast startup config check entry |
 | 2026-08-07 | Added 5-digit OTP + official branded SMS template entry |
 | 2026-08-10 | Added Zarinpal step 1 (sandbox config setup) and step 2 (wallet deposit payment request creation) entries |
+| 2026-08-10 | Added missing payment callback page fix entry |
