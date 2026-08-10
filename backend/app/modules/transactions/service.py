@@ -17,6 +17,27 @@ from sqlalchemy.orm import Session
 from app.modules.transactions.models import PaymentRelatedType, PaymentTransaction, PaymentTransactionStatus
 
 
+def get_payment_transaction(
+    db: Session,
+    related_type: PaymentRelatedType,
+    related_id: uuid.UUID,
+) -> PaymentTransaction | None:
+    """
+    Looks up the audit row for a given order/wallet-deposit attempt - the
+    ONE place both `purchase/router.py`'s and `wallet/router.py`'s real
+    payment-verify endpoints get the `gateway_ref` (Authority) that was
+    actually issued for it, to check against whatever Authority the
+    caller supplies. A mismatch means a forged/reused Authority is being
+    used to try to resolve a payment it was never issued for.
+    """
+    return db.scalar(
+        select(PaymentTransaction).where(
+            PaymentTransaction.related_type == related_type,
+            PaymentTransaction.related_id == related_id,
+        )
+    )
+
+
 def record_payment_transaction(
     db: Session,
     *,

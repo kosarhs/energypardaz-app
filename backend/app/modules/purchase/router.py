@@ -5,7 +5,6 @@ instead of the earlier placeholder. All money in Toman.
 """
 
 import uuid
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -15,6 +14,7 @@ from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
 from app.modules.integrations.payment_gateway import get_payment_gateway
+from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError
 from app.modules.purchase.models import Order, OrderStatus
 from app.modules.purchase.pricing import (
     PricingConfigMissingError,
@@ -29,11 +29,14 @@ from app.modules.purchase.schemas import (
     OrderCreateIn,
     OrderOut,
     OrderPayOut,
+    OrderVerifyPaymentIn,
+    OrderVerifyPaymentOut,
     PurchaseQuoteIn,
     PurchaseQuoteOut,
 )
+from app.modules.purchase.service import OrderAlreadyResolvedError, resolve_order_payment
 from app.modules.transactions.models import PaymentRelatedType, PaymentTransactionStatus
-from app.modules.transactions.service import record_payment_transaction, resolve_payment_transaction
+from app.modules.transactions.service import get_payment_transaction, record_payment_transaction, resolve_payment_transaction
 from app.modules.users.models import User
 
 router = APIRouter(prefix="/purchase", tags=["purchase"])
@@ -175,26 +178,20 @@ def mock_confirm_payment(
     db: Session = Depends(get_db),
 ) -> Order:
     """
-    DEV/TEST ONLY: stands in for the real payment gateway's webhook, which
-    doesn't exist yet - exactly like wallet's
-    `POST /wallet/transactions/{id}/mock-callback`. Lets you resolve one of
-    YOUR OWN `pending_payment` orders to `paid` or `failed`, so the order
-    lifecycle can be tested end to end (and so `GET /admin/reports/sales`
-    has real `paid` orders to aggregate) before a real gateway exists.
+    DEV/TEST ONLY: stands in for the real payment gateway's webhook -
+    exactly like wallet's `POST /wallet/transactions/{id}/mock-callback`.
+    Lets you resolve one of YOUR OWN `pending_payment` orders to `paid` or
+    `failed` by hand, without a real Zarinpal round trip - useful for
+    testing order lifecycle/notifications/reports quickly. For a REAL
+    payment, use `POST /orders/{id}/verify-payment` instead (called by the
+    frontend's `/payment/callback` page after Zarinpal redirects back).
     """
     order = _get_owned_order_or_404(db, order_id, current_user.id)
 
-    if order.status != OrderStatus.pending_payment:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Only a pending_payment order can be confirmed (current status: {order.status.value}).",
-        )
-
-    order.status = payload.status
-    if payload.status == OrderStatus.paid:
-        order.paid_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(order)
+    try:
+        order = resolve_order_payment(db, order, payload.status)
+    except OrderAlreadyResolvedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
     new_txn_status = (
         PaymentTransactionStatus.success if payload.status == OrderStatus.paid else PaymentTransactionStatus.failed
@@ -212,3 +209,80 @@ def mock_confirm_payment(
         )
 
     return order
+
+
+@router.post("/orders/{order_id}/verify-payment", response_model=OrderVerifyPaymentOut)
+def verify_order_payment(
+    order_id: uuid.UUID,
+    payload: OrderVerifyPaymentIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderVerifyPaymentOut:
+    """
+    Called by our OWN frontend's `/payment/callback` landing page once
+    Zarinpal redirects the user's browser back - never by Zarinpal itself
+    (it can only redirect a browser, it can't call our API). Confirms the
+    payment server-to-server via the gateway's `verify_payment()` - NOT the
+    browser's own `Authority`/`Status` query params, which a forged
+    redirect could fake - before ever marking the order paid.
+
+    Idempotent: if this order was already resolved (e.g. the user
+    refreshes the callback page, or Zarinpal's redirect fires twice), this
+    returns the existing outcome without calling the gateway again or
+    double-crediting anything.
+    """
+    order = _get_owned_order_or_404(db, order_id, current_user.id)
+
+    if order.status == OrderStatus.paid:
+        return OrderVerifyPaymentOut(order=order, verified=True, message="Payment already verified.")
+    if order.status == OrderStatus.failed:
+        return OrderVerifyPaymentOut(order=order, verified=False, message="Payment already marked as failed.")
+    if order.status != OrderStatus.pending_payment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order is not awaiting payment (current status: {order.status.value}).",
+        )
+
+    txn_record = get_payment_transaction(db, PaymentRelatedType.order_payment, order.id)
+    if txn_record is None or txn_record.gateway_ref != payload.authority:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The provided Authority does not match this order's payment request.",
+        )
+
+    try:
+        verified, message = get_payment_gateway().verify_payment(payload.authority, order.calculated_price)
+    except PaymentConfigError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to verify the payment. Please try again in a moment.",
+        )
+
+    try:
+        order = resolve_order_payment(db, order, OrderStatus.paid if verified else OrderStatus.failed)
+    except OrderAlreadyResolvedError:
+        # Lost a race with a concurrent verify call for the same order -
+        # report whichever outcome actually landed, not an error.
+        db.refresh(order)
+        return OrderVerifyPaymentOut(
+            order=order, verified=order.status == OrderStatus.paid, message="Payment already processed."
+        )
+
+    resolve_payment_transaction(
+        db,
+        PaymentRelatedType.order_payment,
+        order.id,
+        PaymentTransactionStatus.success if verified else PaymentTransactionStatus.failed,
+    )
+
+    if verified:
+        send_notification(
+            db,
+            user=current_user,
+            channel=NotificationChannel.sms,
+            template_key="order_payment_success",
+            message=f"Your payment of {order.calculated_price:,.0f} Toman for order #{str(order.id)[:8]} was successful.",
+            payload={"order_id": str(order.id), "amount": str(order.calculated_price)},
+        )
+
+    return OrderVerifyPaymentOut(order=order, verified=verified, message=message)

@@ -61,3 +61,20 @@ class MockCallbackIn(BaseModel):
 class MockCallbackOut(BaseModel):
     transaction: WalletTransactionOut
     wallet: WalletOut
+
+
+class VerifyDepositIn(BaseModel):
+    """
+    Sent by our OWN frontend's `/payment/callback` page - `authority` is
+    Zarinpal's `Authority` query param from the redirect, checked against
+    what was actually issued for this deposit before ever trusting it.
+    """
+
+    authority: str
+
+
+class VerifyDepositOut(BaseModel):
+    transaction: WalletTransactionOut
+    wallet: WalletOut
+    verified: bool
+    message: str

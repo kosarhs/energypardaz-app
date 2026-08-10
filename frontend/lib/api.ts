@@ -380,6 +380,20 @@ export function mockConfirmPayment(
   return authSend(`/purchase/orders/${orderId}/mock-confirm-payment`, accessToken, "POST", { status });
 }
 
+export interface OrderVerifyPaymentResult {
+  order: Order;
+  verified: boolean;
+  message: string;
+}
+
+export function verifyOrderPayment(
+  accessToken: string,
+  orderId: string,
+  authority: string
+): Promise<OrderVerifyPaymentResult> {
+  return authSend(`/purchase/orders/${orderId}/verify-payment`, accessToken, "POST", { authority });
+}
+
 export type WalletTransactionType = "deposit" | "withdraw";
 export type WalletTransactionStatus = "pending" | "success" | "failed";
 
@@ -426,6 +440,21 @@ export function mockWalletCallback(
   status: "success" | "failed"
 ): Promise<{ transaction: WalletTransaction; wallet: Wallet }> {
   return authSend(`/wallet/transactions/${transactionId}/mock-callback`, accessToken, "POST", { status });
+}
+
+export interface WalletVerifyPaymentResult {
+  transaction: WalletTransaction;
+  wallet: Wallet;
+  verified: boolean;
+  message: string;
+}
+
+export function verifyWalletDeposit(
+  accessToken: string,
+  transactionId: string,
+  authority: string
+): Promise<WalletVerifyPaymentResult> {
+  return authSend(`/wallet/transactions/${transactionId}/verify-payment`, accessToken, "POST", { authority });
 }
 
 export type TicketPriority = "normal" | "urgent";

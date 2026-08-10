@@ -497,6 +497,35 @@ docker compose exec backend pytest -q   # full suite: 205 passed
 
 ---
 
+### 2026-08-10 — Zarinpal: real wallet+order callback verification, idempotency confirmed
+
+**Requested:** A lean check-and-complete pass: (1) confirm whether the wallet deposit callback works end-to-end the same way the order flow does, (2) if wallet callback handling is missing, build it reusing the same verify logic as orders — no duplicated code, (3) specifically confirm the verify step is idempotent (calling it twice for the same Authority never double-credits/double-marks-paid), (4) test one real sandbox failure/cancelled payment for either flow, (5) commit as "Zarinpal: wallet+order callback complete, idempotency verified".
+
+**Found first:** neither flow actually had real verification yet — the previous "Fix: add missing frontend payment callback page" entry above was explicitly a *temporary* bridge using the DEV/TEST mock endpoints (`mock-confirm-payment` / `mock-callback`), driven by trusting the browser's own `Status=OK/NOK` param. That's exactly the known limitation called out in that entry, not a real gateway verification. So this pass builds the real thing for **both** orders and wallet deposits together, sharing the same pattern, rather than just wallet.
+
+**Done:**
+- New `POST /purchase/orders/{id}/verify-payment` and `POST /wallet/transactions/{id}/verify-payment` — called by the frontend's `/payment/callback` page after Zarinpal redirects the user's browser back. Both: look up the `payment_transactions` audit row for that order/deposit and reject with `400` if the caller-supplied `authority` doesn't match the `gateway_ref` actually issued for it (stops a forged/reused Authority from resolving a *different* pending payment); then call the gateway's own `verify_payment()` server-to-server — **never** the browser's own `Status` query param — as the one source of truth for whether the money actually moved.
+- New `backend/app/modules/purchase/service.py` with `resolve_order_payment()`, mirroring wallet's existing `resolve_transaction()` — both raise an `AlreadyResolvedError` if called on something that isn't still `pending_payment`/`pending`, which is the actual idempotency guard. The old `mock-confirm-payment` endpoint was refactored to call this same function instead of duplicating the status/`paid_at` logic inline.
+- `transactions/service.py` gained `get_payment_transaction()` — the one shared lookup both new endpoints use to fetch the stored `gateway_ref` for the Authority check.
+- **Idempotency, specifically verified (not skipped):** both endpoints check the order/transaction's own status *before* touching the gateway — if it's already `paid`/`failed` (or `success`/`failed` for wallet), they return the existing outcome immediately with no second gateway call and no re-crediting. As a second line of defense against a race between two near-simultaneous calls, `resolve_order_payment`/`resolve_transaction` raise if the status changed out from under them, and the endpoint catches that and reports whichever outcome actually landed. Automated tests call verify-payment **twice in a row with the same Authority** for both an order and a wallet deposit and assert the balance/`paid_at` is identical both times (not doubled).
+- New `backend/tests/test_payment_verify.py` (10 tests): success path for both flows, idempotency for both flows (called twice), Authority-mismatch rejection (`400`) for both flows, ownership checks (`404`) for both flows, a forced-zarinpal-mode test proving a genuine gateway-reported rejection marks the order `failed` (not just a client-supplied `Status=NOK`), and a check that a *withdrawal* transaction (which never goes through a gateway) can't be verify-paid.
+- Frontend: `frontend/lib/api.ts` gained `verifyOrderPayment()`/`verifyWalletDeposit()`; `frontend/app/payment/callback/page.tsx` now calls these real endpoints (passing Zarinpal's `Authority` param) instead of the old mock bridge, and the success/failure message shown to the user is driven by the backend's `verified` field in its response — not the browser's own `Status` param anymore. This retires the "known limitation" called out in the previous entry.
+- **Full suite: 215/215 passing** (205 previous + 10 new).
+
+**How to verify:**
+```
+docker compose exec backend pytest tests/test_payment_verify.py -v   # 10/10, includes the idempotency + gateway-rejection tests
+docker compose exec backend pytest -q                                 # full suite: 215 passed
+```
+Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancels" with fake money), both done live in-browser this session:
+1. **Success:** deposited 20,000 Toman from `/wallet`, completed payment on the Zarinpal sandbox page → landed on `/payment/callback` → "پرداخت شما با موفقیت انجام شد" → auto-redirected to `/wallet` → balance went from 100,000 to **120,000** Toman, transaction shows "موفق" in green.
+2. **Cancelled/failed:** deposited another 15,000 Toman, this time clicked "انصراف" (cancel) on the Zarinpal sandbox page instead of paying → redirected back with `Status=NOK` → auto-redirected to `/wallet` → balance **stayed at 120,000** (not credited), transaction shows "ناموفق" in red.
+3. **Order flow parity:** created a 1,500 Toman quick-purchase order, paid it for real on the Zarinpal sandbox → `/payment/callback` → auto-redirected to `/purchase` → order now shows "پرداخت‌شده" (Paid) in green.
+
+**Files / modules:** `backend/app/modules/purchase/{service.py (new),router.py,schemas.py}`, `backend/app/modules/wallet/{router.py,schemas.py}`, `backend/app/modules/transactions/service.py`, `backend/tests/test_payment_verify.py` (new), `frontend/lib/api.ts`, `frontend/app/payment/callback/page.tsx`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -509,7 +538,7 @@ docker compose exec backend pytest -q   # full suite: 205 passed
 ## Suggested next work (not started unless requested)
 
 - Admin UI polish / campaign edit-after-draft (API currently create → send/delete only)
-- Zarinpal steps 3-5: callback/verify for wallet deposits, then wiring purchase orders to the real gateway, then a frontend `/payment/callback` landing page
+- Zarinpal: withdrawals still only resolve via the DEV/TEST mock-callback endpoint (no real gateway involved there — they're manual/admin-approved payouts per spec, so this may be intentional, but worth confirming)
 - PWA / real push channel
 - Phase 2: wire real bill PDF extraction and purchase optimizer services
 - Organization multi-user accounts UI
@@ -527,3 +556,4 @@ docker compose exec backend pytest -q   # full suite: 205 passed
 | 2026-08-07 | Added 5-digit OTP + official branded SMS template entry |
 | 2026-08-10 | Added Zarinpal step 1 (sandbox config setup) and step 2 (wallet deposit payment request creation) entries |
 | 2026-08-10 | Added missing payment callback page fix entry |
+| 2026-08-10 | Added real Zarinpal wallet+order verify-payment entry (idempotency verified) |

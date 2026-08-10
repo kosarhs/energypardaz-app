@@ -8,16 +8,13 @@
  * those callback URLs use: `/payment/callback?kind=...&ref=...`, plus
  * Zarinpal's own `Authority`/`Status` query params.
  *
- * IMPORTANT / TEMPORARY: the backend does not have a real
- * server-to-server Zarinpal verify endpoint yet (that's a later step) -
- * only the existing DEV/TEST "mock" resolution endpoints
- * (`POST /purchase/orders/{id}/mock-confirm-payment`,
- * `POST /wallet/transactions/{id}/mock-callback`). Until the real verify
- * call exists, this page uses those as a bridge, driven by Zarinpal's own
- * `Status=OK|NOK` redirect param. This is NOT secure against a forged
- * redirect URL (a real verify must confirm server-to-server, never trust
- * the browser's own query params) - it only exists so the payment flow
- * doesn't 404, and must be replaced once real verify is built.
+ * SECURITY NOTE: Zarinpal's own `Status=OK|NOK` param is only ever read to
+ * pick a default/early-exit and is NEVER trusted as the actual outcome - a
+ * forged redirect URL could claim `Status=OK` for a payment that never
+ * happened. The real outcome always comes from the backend's
+ * `verify-payment` endpoints, which call Zarinpal server-to-server and
+ * check the stored `gateway_ref` (Authority) actually matches this
+ * order/transaction before marking anything paid.
  */
 
 import { Suspense, useEffect, useState } from "react";
@@ -26,7 +23,7 @@ import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 
 import { AuthShell } from "@/components/layout/AuthShell";
 import { Button } from "@/components/ui/Button";
-import { ApiError, mockConfirmPayment, mockWalletCallback } from "@/lib/api";
+import { ApiError, verifyOrderPayment, verifyWalletDeposit } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 
@@ -46,6 +43,7 @@ function PaymentCallbackInner() {
   useEffect(() => {
     const kind = searchParams.get("kind");
     const ref = searchParams.get("ref");
+    const authority = searchParams.get("Authority");
     const zarinpalStatus = searchParams.get("Status");
 
     const token = getAccessToken();
@@ -66,18 +64,41 @@ function PaymentCallbackInner() {
     const safeKind: string = kind;
     const safeRef: string = ref;
 
-    const paid = zarinpalStatus === "OK";
     let destination = "/dashboard";
     let cancelled = false;
 
     async function resolve() {
+      // Zarinpal always includes an Authority, even when the user cancels
+      // - if it's missing entirely, there's nothing to verify server-side.
+      if (!authority) {
+        if (!cancelled) {
+          setState(zarinpalStatus === "OK" ? "error" : "failure");
+          setMessage(
+            zarinpalStatus === "OK"
+              ? "اطلاعات پرداخت ناقص است. لطفاً از طریق پیگیری سفارش‌ها یا کیف پول وضعیت را بررسی کنید."
+              : "پرداخت ناموفق بود یا توسط شما لغو شد."
+          );
+          setTimeout(() => {
+            if (!cancelled) router.replace(safeKind === "order" ? "/purchase" : "/wallet");
+          }, REDIRECT_DELAY_MS);
+        }
+        return;
+      }
+
       try {
+        // The backend's verify-payment endpoints are the ONLY source of
+        // truth for `verified` - they confirm server-to-server with
+        // Zarinpal and check the Authority actually matches this
+        // order/transaction, never trusting this page's own query params.
+        let verified: boolean;
         if (safeKind === "order") {
           destination = "/purchase";
-          await mockConfirmPayment(safeToken, safeRef, paid ? "paid" : "failed");
+          const result = await verifyOrderPayment(safeToken, safeRef, authority);
+          verified = result.verified;
         } else if (safeKind === "wallet_topup") {
           destination = "/wallet";
-          await mockWalletCallback(safeToken, safeRef, paid ? "success" : "failed");
+          const result = await verifyWalletDeposit(safeToken, safeRef, authority);
+          verified = result.verified;
         } else {
           if (!cancelled) {
             setState("error");
@@ -87,7 +108,7 @@ function PaymentCallbackInner() {
         }
 
         if (cancelled) return;
-        if (paid) {
+        if (verified) {
           setState("success");
           setMessage("پرداخت شما با موفقیت انجام شد.");
         } else {

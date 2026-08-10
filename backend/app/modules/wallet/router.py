@@ -1,12 +1,12 @@
 """
 Wallet endpoints - spec §7 ("Wallet").
 
-Deposits/withdrawals use `MockPaymentGateway` for now (see
-integrations/payment_gateway) - no real gateway webhook exists yet, so
-`POST /wallet/transactions/{id}/mock-callback` stands in for it during
-development. Swapping in a real gateway later only means adding a real
-webhook route that calls the same `resolve_transaction` service function -
-the balance rules themselves never need to change.
+`POST /wallet/transactions/{id}/verify-payment` is the REAL post-payment
+path (called by the frontend's `/payment/callback` page once Zarinpal
+redirects back), while `POST /wallet/transactions/{id}/mock-callback`
+remains for local dev/testing without a real gateway round trip - both
+funnel through the same `resolve_transaction` service function, so the
+balance rules themselves only ever live in one place.
 """
 
 import uuid
@@ -22,7 +22,7 @@ from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError
 from app.modules.notifications.models import NotificationChannel
 from app.modules.notifications.service import send_notification
 from app.modules.transactions.models import PaymentRelatedType, PaymentTransactionStatus
-from app.modules.transactions.service import record_payment_transaction, resolve_payment_transaction
+from app.modules.transactions.service import get_payment_transaction, record_payment_transaction, resolve_payment_transaction
 from app.modules.users.models import User
 from app.modules.wallet.models import Wallet, WalletTransaction, WalletTransactionStatus, WalletTransactionType
 from app.modules.wallet.schemas import (
@@ -30,6 +30,8 @@ from app.modules.wallet.schemas import (
     DepositOut,
     MockCallbackIn,
     MockCallbackOut,
+    VerifyDepositIn,
+    VerifyDepositOut,
     WalletOut,
     WalletTransactionOut,
     WithdrawIn,
@@ -88,12 +90,14 @@ def deposit(
     db: Session = Depends(get_db),
 ) -> DepositOut:
     """
-    No real payment gateway is connected yet (spec §13 checklist) - this
-    creates a `pending` transaction and hands back a fake redirect URL,
-    exactly like the `purchase` module's pay stub. Resolve it with
-    `POST /wallet/transactions/{id}/mock-callback` for now. Also records a
-    matching `payment_transactions` audit row (spec §6) - see
-    `transactions/service.py`.
+    Creates a `pending` transaction and asks the active payment gateway
+    (real Zarinpal, or the mock in local dev/tests - see
+    integrations/payment_gateway) for a redirect URL. The frontend sends
+    the user's browser there; once Zarinpal redirects back, the frontend's
+    `/payment/callback` page calls `POST .../verify-payment` to actually
+    resolve it (or `.../mock-callback` for local testing without a real
+    gateway round trip). Also records a matching `payment_transactions`
+    audit row (spec §6) - see `transactions/service.py`.
     """
     wallet = get_or_create_wallet(db, current_user.id)
     txn = start_deposit(db, wallet, payload.amount)
@@ -163,10 +167,14 @@ def mock_transaction_callback(
     db: Session = Depends(get_db),
 ) -> MockCallbackOut:
     """
-    DEV/TEST ONLY: stands in for the real payment gateway's webhook, which
-    doesn't exist yet. Lets you manually resolve one of YOUR OWN pending
-    deposit/withdrawal transactions to `success` or `failed`, so you can
-    test the full wallet flow before a real gateway is connected.
+    DEV/TEST ONLY: stands in for the real payment gateway's webhook - lets
+    you manually resolve one of YOUR OWN pending deposit/withdrawal
+    transactions to `success` or `failed` by hand, without a real Zarinpal
+    round trip. Withdrawals have no real gateway step at all (see the
+    `transactions` models docstring) so this is their ONLY resolution
+    path; for a REAL deposit payment, use
+    `POST /transactions/{id}/verify-payment` instead (called by the
+    frontend's `/payment/callback` page after Zarinpal redirects back).
     """
     wallet = get_or_create_wallet(db, current_user.id)
     txn = _get_owned_transaction_or_404(db, wallet, transaction_id)
@@ -199,3 +207,87 @@ def mock_transaction_callback(
         transaction=WalletTransactionOut.model_validate(txn),
         wallet=WalletOut.model_validate(wallet),
     )
+
+
+@router.post("/transactions/{transaction_id}/verify-payment", response_model=VerifyDepositOut)
+def verify_deposit_payment(
+    transaction_id: uuid.UUID,
+    payload: VerifyDepositIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> VerifyDepositOut:
+    """
+    Called by our OWN frontend's `/payment/callback` landing page once
+    Zarinpal redirects the user's browser back - never by Zarinpal itself
+    (it can only redirect a browser, it can't call our API). Confirms the
+    payment server-to-server via the gateway's `verify_payment()` - NOT the
+    browser's own `Authority`/`Status` query params, which a forged
+    redirect could fake - before ever crediting the wallet.
+
+    Idempotent: if this transaction was already resolved (e.g. the user
+    refreshes the callback page, or Zarinpal's redirect fires twice), this
+    returns the existing outcome without calling the gateway again or
+    double-crediting the balance.
+    """
+    wallet = get_or_create_wallet(db, current_user.id)
+    txn = _get_owned_transaction_or_404(db, wallet, transaction_id)
+
+    if txn.type != WalletTransactionType.deposit:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only deposits go through the payment gateway.")
+
+    if txn.status != WalletTransactionStatus.pending:
+        return VerifyDepositOut(
+            transaction=txn,
+            wallet=wallet,
+            verified=txn.status == WalletTransactionStatus.success,
+            message="Payment already verified." if txn.status == WalletTransactionStatus.success else "Payment already marked as failed.",
+        )
+
+    txn_record = get_payment_transaction(db, PaymentRelatedType.wallet_topup, txn.id)
+    if txn_record is None or txn_record.gateway_ref != payload.authority:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The provided Authority does not match this deposit's payment request.",
+        )
+
+    try:
+        verified, message = get_payment_gateway().verify_payment(payload.authority, txn.amount)
+    except PaymentConfigError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to verify the payment. Please try again in a moment.",
+        )
+
+    new_status = WalletTransactionStatus.success if verified else WalletTransactionStatus.failed
+    try:
+        txn = resolve_transaction(db, wallet, txn, new_status)
+    except TransactionAlreadyResolvedError:
+        # Lost a race with a concurrent verify call for the same
+        # transaction - report whichever outcome actually landed.
+        db.refresh(txn)
+        db.refresh(wallet)
+        return VerifyDepositOut(
+            transaction=txn,
+            wallet=wallet,
+            verified=txn.status == WalletTransactionStatus.success,
+            message="Payment already processed.",
+        )
+
+    resolve_payment_transaction(
+        db,
+        PaymentRelatedType.wallet_topup,
+        txn.id,
+        PaymentTransactionStatus.success if verified else PaymentTransactionStatus.failed,
+    )
+
+    if verified:
+        send_notification(
+            db,
+            user=current_user,
+            channel=NotificationChannel.sms,
+            template_key="wallet_deposit_success",
+            message=f"Your wallet deposit of {txn.amount:,.0f} Toman was successful.",
+            payload={"transaction_id": str(txn.id), "amount": str(txn.amount)},
+        )
+
+    return VerifyDepositOut(transaction=txn, wallet=wallet, verified=verified, message=message)

@@ -86,3 +86,19 @@ class OrderConfirmPaymentIn(BaseModel):
         if self.status not in CONFIRMABLE_STATUSES:
             raise ValueError("status must be 'paid' or 'failed'.")
         return self
+
+
+class OrderVerifyPaymentIn(BaseModel):
+    """
+    Sent by our OWN frontend's `/payment/callback` page - `authority` is
+    Zarinpal's `Authority` query param from the redirect, checked against
+    what was actually issued for this order before ever trusting it.
+    """
+
+    authority: str
+
+
+class OrderVerifyPaymentOut(BaseModel):
+    order: OrderOut
+    verified: bool
+    message: str
