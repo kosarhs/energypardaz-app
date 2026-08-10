@@ -25,6 +25,7 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.core.security import validate_jwt_secret_config
 from app.modules.integrations.payment_gateway import validate_payment_gateway_config
 from app.modules.integrations.sms_provider import validate_sms_provider_config
 
@@ -32,6 +33,7 @@ from app.modules.integrations.sms_provider import validate_sms_provider_config
 # ones that actually call `send_sms` for most notifications (see
 # `notifications/service.py`), so they need these guards just as much as
 # the API process does.
+validate_jwt_secret_config()
 validate_sms_provider_config()
 validate_payment_gateway_config()
 

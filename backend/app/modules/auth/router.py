@@ -30,7 +30,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import get_db
-from app.modules.auth.otp import generate_and_store_otp, verify_otp
+from app.modules.auth.otp import OTP_TTL_SECONDS, generate_and_store_otp, verify_otp
 from app.modules.auth.schemas import (
     LoginIn,
     LogoutIn,
@@ -59,6 +59,21 @@ _otp_phone_limiter = rate_limiter("otp_request_phone", max_requests=3, window_se
 _otp_ip_limiter = rate_limiter("otp_request_ip", max_requests=10, window_seconds=600)
 _login_username_limiter = rate_limiter("login_username", max_requests=5, window_seconds=900)
 _login_ip_limiter = rate_limiter("login_ip", max_requests=20, window_seconds=900)
+
+# SECURITY: verify_otp() itself has no attempt limit (see otp.py) - a 5-digit
+# code is only 100,000 possibilities, so WITHOUT a limiter here, an attacker
+# who knows a victim's phone number could brute-force it within its
+# OTP_TTL_SECONDS lifetime by hammering /otp/verify or /password/reset with
+# no rate limiting at all (found during a security review). Limited tighter
+# and to the code's own lifetime, since after that the code is dead anyway.
+_otp_verify_phone_limiter = rate_limiter("otp_verify_phone", max_requests=7, window_seconds=OTP_TTL_SECONDS)
+_otp_verify_ip_limiter = rate_limiter("otp_verify_ip", max_requests=30, window_seconds=OTP_TTL_SECONDS)
+_password_reset_verify_phone_limiter = rate_limiter(
+    "password_reset_verify_phone", max_requests=7, window_seconds=OTP_TTL_SECONDS
+)
+_password_reset_verify_ip_limiter = rate_limiter(
+    "password_reset_verify_ip", max_requests=30, window_seconds=OTP_TTL_SECONDS
+)
 
 
 def _client_ip(request: Request) -> str:
@@ -112,7 +127,10 @@ def request_otp(payload: OTPRequestIn, request: Request, db: Session = Depends(g
 
 
 @router.post("/otp/verify", response_model=TokenOut)
-def verify_otp_code(payload: OTPVerifyIn, db: Session = Depends(get_db)) -> TokenOut:
+def verify_otp_code(payload: OTPVerifyIn, request: Request, db: Session = Depends(get_db)) -> TokenOut:
+    _otp_verify_phone_limiter(payload.phone_number)
+    _otp_verify_ip_limiter(_client_ip(request))
+
     if not verify_otp("login", payload.phone_number, payload.code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired verification code.")
 
@@ -206,7 +224,10 @@ def password_forgot(payload: PasswordForgotIn, request: Request, db: Session = D
 
 
 @router.post("/password/reset", response_model=MessageOut)
-def password_reset(payload: PasswordResetIn, db: Session = Depends(get_db)) -> MessageOut:
+def password_reset(payload: PasswordResetIn, request: Request, db: Session = Depends(get_db)) -> MessageOut:
+    _password_reset_verify_phone_limiter(payload.phone_number)
+    _password_reset_verify_ip_limiter(_client_ip(request))
+
     if not verify_otp("password_reset", payload.phone_number, payload.code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset code.")
 

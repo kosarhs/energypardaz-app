@@ -16,6 +16,7 @@ We issue two kinds of tokens per spec §3/§7:
 Passwords are hashed with Argon2 (spec §3/§8) - never stored in plain text.
 """
 
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -28,6 +29,42 @@ from app.core.config import settings
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
 JWT_ALGORITHM = "HS256"
+
+# The literal default below (also visible in .env.example) is INTENTIONALLY
+# a known, public placeholder - never a real secret - so it can be checked
+# against here.
+_DEFAULT_JWT_SECRET = "change-me"
+_MIN_JWT_SECRET_LENGTH = 32
+
+
+class JwtConfigError(RuntimeError):
+    """Raised when JWT_SECRET is missing/still the placeholder/too short - see validate_jwt_secret_config()."""
+
+
+def validate_jwt_secret_config() -> None:
+    """
+    SECURITY: fail-fast startup check (called from main.py/celery_app.py,
+    same pattern as the SMS/payment-gateway config checks) - found during a
+    security review that NOTHING previously stopped the app from silently
+    signing every JWT with the hardcoded, publicly-known default
+    "change-me" if `.env` ever omitted `JWT_SECRET`. Since that string is
+    now public (it's right here in the source), anyone could forge a valid
+    token for ANY user, including super_admin, if this were ever missed in
+    a real deployment.
+    """
+    secret = settings.JWT_SECRET
+    if settings.ENV == "production":
+        if not secret or secret == _DEFAULT_JWT_SECRET or len(secret) < _MIN_JWT_SECRET_LENGTH:
+            raise JwtConfigError(
+                "JWT_SECRET must be set in .env to a random string of at least "
+                f"{_MIN_JWT_SECRET_LENGTH} characters before running in production - "
+                "the default placeholder value is public and must never be used for real tokens."
+            )
+    elif secret == _DEFAULT_JWT_SECRET:
+        logging.getLogger("security").warning(
+            "JWT_SECRET is still the default placeholder value - fine for local development, "
+            "but this MUST be changed to a real random secret before any production deployment."
+        )
 
 
 class TokenType(str, Enum):

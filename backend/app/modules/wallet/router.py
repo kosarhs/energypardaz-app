@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import block_mock_payment_endpoint, get_current_user
 from app.db.session import get_db
 from app.modules.integrations.payment_gateway import get_payment_gateway
 from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError, PaymentGatewayError
@@ -165,16 +165,21 @@ def mock_transaction_callback(
     payload: MockCallbackIn,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    _blocked: None = Depends(block_mock_payment_endpoint),
 ) -> MockCallbackOut:
     """
     DEV/TEST ONLY: stands in for the real payment gateway's webhook - lets
     you manually resolve one of YOUR OWN pending deposit/withdrawal
     transactions to `success` or `failed` by hand, without a real Zarinpal
-    round trip. Withdrawals have no real gateway step at all (see the
-    `transactions` models docstring) so this is their ONLY resolution
-    path; for a REAL deposit payment, use
-    `POST /transactions/{id}/verify-payment` instead (called by the
-    frontend's `/payment/callback` page after Zarinpal redirects back).
+    round trip. Automatically disabled (404) once a real gateway is
+    configured or in production - see `block_mock_payment_endpoint` -
+    since letting an authenticated user resolve their OWN payment without
+    ever actually paying would otherwise be a real fraud vector.
+    Withdrawal admin-approval (`POST /admin/wallet-withdrawals/{id}/approve`)
+    is the REAL resolution path for withdrawals in production; for a REAL
+    deposit payment, use `POST /transactions/{id}/verify-payment` instead
+    (called by the frontend's `/payment/callback` page after Zarinpal
+    redirects back).
     """
     wallet = get_or_create_wallet(db, current_user.id)
     txn = _get_owned_transaction_or_404(db, wallet, transaction_id)

@@ -538,6 +538,47 @@ Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancel
 
 ---
 
+### 2026-08-10 — Security review: critical/high fixes (fraud & brute-force gaps closed)
+
+**Requested:** A full codebase security review across six areas — JWT validation, admin RBAC, payment-callback authenticity, input validation, hardcoded secrets, and OTP/login rate limiting. List every issue by severity; fix critical/high now; list medium/low for a later decision.
+
+**Findings (severity, then fix status):**
+
+| # | Severity | Area | Finding | Status |
+|---|---|---|---|---|
+| 1 | **Critical** | Payments | `POST /purchase/orders/{id}/mock-confirm-payment` and `POST /wallet/transactions/{id}/mock-callback` had **no environment gate at all** — any authenticated customer could call either directly (not just click a UI button) to mark their own order "paid" or credit their own wallet with any amount, without ever paying. A real, exploitable fraud vector. | **Fixed** |
+| 2 | **High** | Rate limiting | `POST /auth/otp/verify` and `POST /auth/password/reset` had **zero rate limiting** (only `/otp/request` and `/login` did). A 5-digit code is only 100,000 combinations — an attacker who knows a victim's phone number could brute-force it within its 5-minute lifetime and take over the account or reset the password without ever seeing the SMS. | **Fixed** |
+| 3 | **High** | Secrets | `JWT_SECRET` defaults to the hardcoded, publicly-known string `"change-me"` with **no startup check**. If a real deployment ever forgot to set it in `.env`, the backend would silently sign every token with this now-public value — anyone could forge a valid JWT for any user, including `super_admin`. | **Fixed** |
+| 4 | Medium | Auth | Access tokens are never checked against the revocation denylist (only refresh tokens are, on `/auth/refresh`) — a stolen access token stays valid until its own 15-minute expiry even after "logout". Common, accepted tradeoff for short-lived stateless JWTs, but worth knowing. | Not fixed (listed for a decision) |
+| 5 | Medium | Frontend | JWT access/refresh tokens are stored in `localStorage`, which is readable by any JS that ever runs on the page (XSS-recoverable) rather than an httpOnly cookie. No actual XSS was found (no `dangerouslySetInnerHTML` anywhere in the frontend), but this is a systemic exposure if one is ever introduced. Fixing this is a real architecture change (httpOnly cookies need CSRF handling), not a quick patch. | Not fixed (listed for a decision) |
+| 6 | Medium | Input validation | No upper bound on wallet deposit/withdraw amounts or purchase kWh quantities — only `gt=0`/`ge=0` lower bounds exist. Zarinpal's own API would likely reject an absurd amount, but there's no application-level sanity cap. | Not fixed (listed for a decision) |
+| 7 | Medium | Reports | Admin XLSX/PDF report exports (`/admin/reports/*/export`) haven't been specifically checked for spreadsheet-formula injection (e.g. a ticket subject starting with `=`) — currently only numeric/date aggregates are exported, so likely low risk today, but worth re-checking if free-text fields are ever added to an export. | Not fixed (listed for a decision) |
+| 8 | Low | Local dev config | `docker-compose.yml` falls back to `postgres`/`postgres` for DB credentials when `.env` doesn't set `POSTGRES_USER`/`POSTGRES_PASSWORD` — fine for local dev, just confirm a real deployment always overrides these. | Not fixed (listed for a decision) |
+| 9 | Low | File uploads | Campaign image upload's first check trusts the client-supplied `Content-Type` header (spoofable) — mitigated by an extension whitelist, 5MB size cap, and a server-generated filename (no path traversal), and it's already `require_role`-gated to campaign admins. | Not fixed (listed for a decision) |
+
+**Areas reviewed and found OK (no issues):**
+- **JWT validation:** every protected endpoint depends on `get_current_user`, which verifies the signature with a fixed `algorithms=["HS256"]` (no algorithm-confusion attack), checks expiry, checks `type=access` (a refresh token can't be used as an access token), and checks the user still exists/is active. Spot-checked every router (`wallet`, `purchase`, `bills`, `invoices`, `tickets`, `dashboard`, `transactions`, `notifications`, `users`) — no endpoint that should require login is missing the dependency.
+- **Admin RBAC:** every single endpoint in `admin/router.py` and `notifications/admin_router.py` (31 endpoints total) declares `Depends(require_role(...))` with an explicit allowed-role list — none were found unprotected. Ticket/department endpoints additionally enforce per-department scoping for `dept_admin`/`support_agent` (a `department_id` query param can't be used as an escape hatch to see another department's tickets).
+- **Payment "webhook" authenticity:** Zarinpal doesn't use a server-to-server webhook at all (confirmed by design and by Zarinpal's own API) — it only redirects the user's BROWSER back to our frontend, which then calls our own authenticated `verify-payment` endpoints (see the "wallet+order callback" entry above), which call Zarinpal server-to-server with our merchant credentials and check the stored `gateway_ref` before trusting anything. There is no inbound endpoint that blindly trusts a request "claiming" to be Zarinpal — confirmed no such route exists.
+- **Input validation (beyond the medium note above):** withdrawal/deposit amounts already reject `<= 0` (`Field(gt=0)`), purchase kWh values reject negatives (`Field(ge=0)` + "at least one must be positive"), passwords require 8+ characters, phone numbers are regex-validated, ticket subject/message have length bounds. No SQL injection risk found — every query in the codebase uses SQLAlchemy's ORM query builder, no raw/f-string SQL anywhere.
+- **Secrets:** no hardcoded API keys/passwords found anywhere in the codebase (grepped both backend and frontend). `.env` is correctly gitignored and was never committed to git history; `.env.example` only contains placeholder values.
+
+**Done (the 3 fixes):**
+- New `app/core/deps.py::block_mock_payment_endpoint()` — a shared FastAPI dependency now added to both mock endpoints, returning `404` (not `403`, so the endpoint's existence isn't revealed) whenever `PAYMENT_GATEWAY` is set to a real gateway OR `ENV=production`. Local dev/tests are unaffected (the test suite already forces the mock gateway by default).
+- `auth/router.py` gained `_otp_verify_phone_limiter`/`_otp_verify_ip_limiter` and `_password_reset_verify_phone_limiter`/`_password_reset_verify_ip_limiter` (7 attempts per phone / 30 per IP, within the OTP's own 5-minute lifetime) — applied to `POST /auth/otp/verify` and `POST /auth/password/reset`, matching the existing pattern already used for `/otp/request` and `/login`.
+- New `app/core/security.py::validate_jwt_secret_config()` — called at startup in `main.py`/`celery_app.py` (same fail-fast pattern as the SMS/payment-gateway config checks): refuses to start with `ENV=production` if `JWT_SECRET` is empty, still the default placeholder, or under 32 characters; just logs a warning outside production so local dev is unaffected.
+- New `backend/tests/test_security_review_fixes.py` (10 tests) plus 2 new tests in `test_auth.py` for the OTP/password-reset brute-force limits — **full suite: 227/227 passing** (215 previous + 12 new).
+
+**How to verify:**
+```
+docker compose exec backend pytest tests/test_security_review_fixes.py tests/test_auth.py -v
+docker compose exec backend pytest -q   # full suite: 227 passed
+```
+
+**Files / modules:** `backend/app/core/{deps.py,security.py,main.py,celery_app.py}`, `backend/app/modules/{wallet,purchase}/router.py`, `backend/app/modules/auth/router.py`, `backend/tests/{test_security_review_fixes.py (new),test_auth.py}`, `.env.example`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -551,6 +592,7 @@ Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancel
 
 - Admin UI polish / campaign edit-after-draft (API currently create → send/delete only)
 - Zarinpal: withdrawals still only resolve via the DEV/TEST mock-callback endpoint (no real gateway involved there — they're manual/admin-approved payouts per spec, so this may be intentional, but worth confirming)
+- Security review medium/low items awaiting an owner decision (see 2026-08-10 security review entry): access-token revocation on logout, moving tokens out of `localStorage`, an upper bound on deposit/withdraw/purchase amounts, a formula-injection check on report exports if free text is ever added, and confirming DB credential overrides in real deployments
 - PWA / real push channel
 - Phase 2: wire real bill PDF extraction and purchase optimizer services
 - Organization multi-user accounts UI
@@ -570,3 +612,4 @@ Real sandbox tests (no real money — Zarinpal sandbox always "succeeds"/"cancel
 | 2026-08-10 | Added missing payment callback page fix entry |
 | 2026-08-10 | Added real Zarinpal wallet+order verify-payment entry (idempotency verified) |
 | 2026-08-10 | Added Zarinpal final-review entry (production switch confirmed, no code changes) |
+| 2026-08-10 | Added security review entry (3 critical/high fixes, 6 medium/low listed) |

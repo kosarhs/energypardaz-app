@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWTError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import TokenType, decode_token
 from app.db.session import get_db
 from app.modules.users.models import User, UserRole
@@ -60,3 +61,26 @@ def require_role(*allowed_roles: UserRole):
         return current_user
 
     return _check_role
+
+
+def block_mock_payment_endpoint() -> None:
+    """
+    SECURITY: guards the DEV/TEST-ONLY `mock-confirm-payment` /
+    mock-callback` endpoints (`purchase`/`wallet` routers), which let an
+    authenticated user resolve one of their OWN pending payments to
+    "paid"/"success" WITHOUT any real payment gateway involvement at all.
+    Found during a security review to have NO environment gate whatsoever -
+    any customer could have called it directly (not just through the UI)
+    to fraudulently credit their own wallet or mark their own order paid
+    without ever paying.
+
+    Blocks the endpoint (404, not 403, so its existence isn't revealed)
+    whenever EITHER a real payment gateway is configured (`PAYMENT_GATEWAY`
+    set to anything other than empty/mock - at that point these endpoints
+    have no legitimate purpose left) OR `ENV=production`, as two
+    independent guards so neither being misconfigured alone leaves this
+    open. Tests keep working because `conftest.py` forces `PAYMENT_GATEWAY`
+    empty by default.
+    """
+    if settings.ENV == "production" or settings.PAYMENT_GATEWAY:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")

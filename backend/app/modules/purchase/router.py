@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user
+from app.core.deps import block_mock_payment_endpoint, get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
 from app.modules.integrations.payment_gateway import get_payment_gateway
@@ -176,15 +176,20 @@ def mock_confirm_payment(
     payload: OrderConfirmPaymentIn,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    _blocked: None = Depends(block_mock_payment_endpoint),
 ) -> Order:
     """
     DEV/TEST ONLY: stands in for the real payment gateway's webhook -
     exactly like wallet's `POST /wallet/transactions/{id}/mock-callback`.
     Lets you resolve one of YOUR OWN `pending_payment` orders to `paid` or
     `failed` by hand, without a real Zarinpal round trip - useful for
-    testing order lifecycle/notifications/reports quickly. For a REAL
-    payment, use `POST /orders/{id}/verify-payment` instead (called by the
-    frontend's `/payment/callback` page after Zarinpal redirects back).
+    testing order lifecycle/notifications/reports quickly. Automatically
+    disabled (404) once a real gateway is configured or in production -
+    see `block_mock_payment_endpoint` - since letting an authenticated
+    user resolve their OWN order without ever actually paying would
+    otherwise be a real fraud vector. For a REAL payment, use
+    `POST /orders/{id}/verify-payment` instead (called by the frontend's
+    `/payment/callback` page after Zarinpal redirects back).
     """
     order = _get_owned_order_or_404(db, order_id, current_user.id)
 

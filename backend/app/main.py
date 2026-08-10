@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
+from app.core.security import validate_jwt_secret_config
 from app.core.uploads import UPLOAD_ROOT
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
@@ -46,6 +47,12 @@ from app.modules.users.router import router as users_router
 from app.modules.wallet.router import router as wallet_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+# SECURITY: fails the whole process at boot in production if JWT_SECRET is
+# missing/still the public default placeholder - found during a security
+# review to have no check at all, which would let anyone forge a valid JWT
+# for any user (including super_admin) using that now-public default.
+validate_jwt_secret_config()
 
 # Fails the whole process at boot (not on the first login attempt) if the
 # selected SMS provider is missing required configuration - e.g. a missing

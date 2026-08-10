@@ -69,6 +69,57 @@ def test_otp_request_is_rate_limited_after_three_per_phone(api: TestClient, sms:
     assert fourth.status_code == 429
 
 
+def test_otp_verify_is_rate_limited_after_seven_wrong_attempts_per_phone(
+    api: TestClient, sms: CapturingSmsProvider
+) -> None:
+    """
+    SECURITY: found during a review that /otp/verify had NO rate limit at
+    all, letting a 5-digit code (100,000 possibilities) be brute-forced
+    within its 5-minute lifetime. Confirms wrong attempts against a real
+    (unguessed) code now get cut off well before that.
+    """
+    phone = random_phone()
+    api.post("/auth/otp/request", json={"phone_number": phone})
+    real_code = sms.last_code()
+    wrong_code = "00000" if real_code != "00000" else "11111"
+
+    for _ in range(7):
+        r = api.post("/auth/otp/verify", json={"phone_number": phone, "code": wrong_code})
+        assert r.status_code == 400
+
+    eighth = api.post("/auth/otp/verify", json={"phone_number": phone, "code": wrong_code})
+    assert eighth.status_code == 429
+
+    # Even the CORRECT code is refused now - the attempt budget for this
+    # phone number is spent, not just "wrong guesses stop counting".
+    correct_attempt = api.post("/auth/otp/verify", json={"phone_number": phone, "code": real_code})
+    assert correct_attempt.status_code == 429
+
+
+def test_password_reset_verify_is_rate_limited_after_seven_wrong_attempts_per_phone(
+    api: TestClient, sms: CapturingSmsProvider
+) -> None:
+    """Same brute-force protection as OTP login verify, for the password-reset code."""
+    user = create_user_and_login(api, sms)
+    forgot = api.post("/auth/password/forgot", json={"phone_number": user["phone"]})
+    assert forgot.status_code == 200
+    real_code = sms.last_code()
+    wrong_code = "00000" if real_code != "00000" else "11111"
+
+    for _ in range(7):
+        r = api.post(
+            "/auth/password/reset",
+            json={"phone_number": user["phone"], "code": wrong_code, "new_password": "irrelevant-pass-1"},
+        )
+        assert r.status_code == 400
+
+    eighth = api.post(
+        "/auth/password/reset",
+        json={"phone_number": user["phone"], "code": wrong_code, "new_password": "irrelevant-pass-1"},
+    )
+    assert eighth.status_code == 429
+
+
 def test_refresh_rotates_token_and_old_refresh_token_cannot_be_reused(
     api: TestClient, sms: CapturingSmsProvider
 ) -> None:
