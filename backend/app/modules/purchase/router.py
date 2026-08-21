@@ -14,7 +14,7 @@ from app.core.deps import block_mock_payment_endpoint, get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
 from app.modules.integrations.payment_gateway import get_payment_gateway
-from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError
+from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError, PaymentGatewayError
 from app.modules.purchase.models import Order, OrderStatus
 from app.modules.purchase.pricing import (
     PricingConfigMissingError,
@@ -150,12 +150,27 @@ def pay_order(
     db.refresh(order)
 
     gateway = get_payment_gateway()
-    redirect_url, gateway_ref = gateway.create_payment_redirect(
-        order.id,
-        order.calculated_price,
-        callback_path=f"/payment/callback?kind=order&ref={order.id}",
-        description=f"Order {order.id}",
-    )
+    try:
+        redirect_url, gateway_ref = gateway.create_payment_redirect(
+            order.id,
+            order.calculated_price,
+            callback_path=f"/payment/callback?kind=order&ref={order.id}",
+            description=f"Order {order.id}",
+        )
+    except (PaymentGatewayError, PaymentConfigError):
+        # Same pattern as wallet/router.py's deposit() - the gateway already
+        # logged the specific reason (invalid merchant ID, network error,
+        # gateway-reported rejection, ...), the caller only ever sees one
+        # generic message. The order was already marked pending_payment
+        # just above, so without reverting it here it would be stuck there
+        # forever with no way to retry - `failed` is already an allowed
+        # status to resubmit for payment from (see the check above).
+        order.status = OrderStatus.failed
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to start the payment. Please try again in a moment.",
+        )
 
     record_payment_transaction(
         db,

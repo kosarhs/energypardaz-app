@@ -579,6 +579,25 @@ docker compose exec backend pytest -q   # full suite: 227 passed
 
 ---
 
+### 2026-08-21 — Fix: order payment crashed with a raw 500 on a gateway error (now matches wallet deposit)
+
+**Requested:** Small, scoped bug fix — `POST /purchase/orders/{id}/pay` crashed with a raw 500 if the payment gateway raised `PaymentGatewayError`/`PaymentConfigError` (outage, unexpected response, rejected request), instead of the clean 502 that `wallet/router.py`'s `deposit()` already returns for the exact same errors. Apply the same try/except pattern, and since the order was already marked `pending_payment` in the database *before* the gateway call, revert it back to `draft`/`failed` on failure instead of leaving it stuck in `pending_payment` forever. Add one test proving the 502 and the correct order status. Stay scoped to this one bug.
+
+**Done:**
+- `purchase/router.py`'s `pay_order()` now wraps `gateway.create_payment_redirect(...)` in the same `try/except (PaymentGatewayError, PaymentConfigError)` block as `wallet/router.py`'s `deposit()`, returning the identical `502` + `"Unable to start the payment. Please try again in a moment."` message.
+- On that failure, the order (already `pending_payment` from just above) is reverted to `OrderStatus.failed` and committed before the `HTTPException` is raised — chosen over `draft` because `failed` already means "a payment attempt was made and didn't succeed" elsewhere in this same module (e.g. the verify-payment gateway-rejection case), and it's already an allowed status to resubmit for payment from (see the existing `if order.status not in (OrderStatus.draft, OrderStatus.failed)` check just above), so no other code needed to change to make the order retryable.
+- New `test_pay_order_reverts_to_failed_and_returns_502_when_gateway_rejects_the_request` in `test_purchase_endpoints.py` — mirrors the existing Zarinpal-rejection test for wallet deposits (mocks the outgoing HTTP call, no real network/credit used), asserts the `502` + exact friendly message, asserts the order's status is `failed` (not stuck in `pending_payment`), and then proves it's genuinely retryable by switching back to the mock gateway and confirming a second `pay` call succeeds with `200`.
+
+**How to verify:**
+```
+docker compose exec backend pytest tests/test_purchase_endpoints.py -v   # 11/11, including the new test
+docker compose exec backend pytest tests/test_payment_verify.py tests/test_security_review_fixes.py -v   # 20/20, unaffected
+```
+
+**Files / modules:** `backend/app/modules/purchase/router.py`, `backend/tests/test_purchase_endpoints.py`.
+
+---
+
 ## Operational notes learned during build
 
 1. **Do not run `npm run build` inside the running frontend container while `next dev` uses the same `.next` volume** — it corrupts CSS/JS chunks and the login page looks like a giant blurry logo. Fix: clear `/app/.next` contents and restart the frontend container; hard-refresh the browser.
@@ -596,7 +615,7 @@ docker compose exec backend pytest -q   # full suite: 227 passed
 - PWA / real push channel
 - Phase 2: wire real bill PDF extraction and purchase optimizer services
 - Organization multi-user accounts UI
-- Load testing before calling Phase 1 “production ready”
+- Load testing before calling Phase 1 "production ready"
 
 ---
 
@@ -613,3 +632,4 @@ docker compose exec backend pytest -q   # full suite: 227 passed
 | 2026-08-10 | Added real Zarinpal wallet+order verify-payment entry (idempotency verified) |
 | 2026-08-10 | Added Zarinpal final-review entry (production switch confirmed, no code changes) |
 | 2026-08-10 | Added security review entry (3 critical/high fixes, 6 medium/low listed) |
+| 2026-08-21 | Added fix entry: order payment now returns a clean 502 (and reverts status) on a gateway error, matching wallet deposit |

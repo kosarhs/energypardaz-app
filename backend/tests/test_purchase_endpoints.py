@@ -4,7 +4,12 @@ pricing-math unit tests live in test_purchase_pricing.py; these exercise
 the real HTTP endpoints (auth, ownership, order lifecycle) end to end.
 """
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.modules.integrations.payment_gateway import zarinpal as zarinpal_module
 
 
 def test_quote_with_10_10_10_kwh_equals_exactly_13500_toman(api: TestClient, auth_headers: dict) -> None:
@@ -99,6 +104,60 @@ def test_pay_order_transitions_status_and_blocks_double_pay(api: TestClient, aut
 
     double_pay = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
     assert double_pay.status_code == 409
+
+
+def test_pay_order_reverts_to_failed_and_returns_502_when_gateway_rejects_the_request(
+    api: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Mirrors test_wallet_deposit_surfaces_a_friendly_error_when_zarinpal_rejects_the_request
+    in test_zarinpal_payment_gateway.py - forces real zarinpal mode (mocking
+    the outgoing HTTP call, no real network/credit used) so
+    gateway.create_payment_redirect() actually raises PaymentGatewayError,
+    proving pay_order() catches it exactly like wallet's deposit() does
+    (bug fix: it previously crashed with a raw 500), AND reverts the order
+    back out of `pending_payment` - which it had already been marked as,
+    right before the gateway call - instead of leaving it stuck there
+    forever with no way to retry.
+    """
+    monkeypatch.setattr(settings, "PAYMENT_GATEWAY", "zarinpal")
+    monkeypatch.setattr(settings, "PAYMENT_GATEWAY_MODE", "sandbox")
+    monkeypatch.setattr(settings, "PAYMENT_GATEWAY_MERCHANT_ID", "ebb800df-4100-4a66-945a-fde184a26f2d")
+
+    def fake_post(url: str, *, json: dict, timeout: float) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"data": [], "errors": {"message": "merchant_id is invalid.", "code": -74}},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(zarinpal_module.httpx, "post", fake_post)
+
+    created = api.post(
+        "/purchase/orders",
+        json={
+            "off_peak_kwh": 2,
+            "mid_peak_kwh": 0,
+            "peak_kwh": 0,
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=auth_headers,
+    )
+    order_id = created.json()["id"]
+
+    pay = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert pay.status_code == 502, pay.text
+    assert pay.json()["detail"] == "Unable to start the payment. Please try again in a moment."
+
+    fetched = api.get(f"/purchase/orders/{order_id}", headers=auth_headers)
+    assert fetched.json()["status"] == "failed"  # NOT stuck in pending_payment
+
+    # `failed` is already an allowed status to resubmit for payment from -
+    # confirm the order is genuinely retryable, not just reverted in name.
+    monkeypatch.setattr(settings, "PAYMENT_GATEWAY", "")
+    retry = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert retry.status_code == 200, retry.text
 
 
 def _create_and_pay_order(api: TestClient, headers: dict, kwh: int = 3) -> str:
