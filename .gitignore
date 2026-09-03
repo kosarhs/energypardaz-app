@@ -1,8 +1,15 @@
 # Environment files (never commit real secrets)
+# NOTE: ".env.production" does NOT match the "*.env" pattern below (it
+# ends in ".production", not ".env") - found while adding it, so it's
+# listed explicitly here rather than relying on a pattern that silently
+# wouldn't have caught it.
 .env
 .env.local
+.env.production
+.env.*.local
 *.env
 !.env.example
+!.env.production.example
 
 # Backend (Python)
 backend/__pycache__/
@@ -26,3 +33,6 @@ frontend/*.tsbuildinfo
 .DS_Store
 .vscode/
 .idea/
+**/__pycache__/
+*.py[cod]
+**/__pycache__/

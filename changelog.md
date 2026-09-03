@@ -579,6 +579,87 @@ docker compose exec backend pytest -q   # full suite: 227 passed
 
 ---
 
+### 2026-08-10 — Production deployment setup (compose file, HTTPS reverse proxy, env template, checklist)
+
+**Requested:** Prepare the project for production deployment: (1) a `docker-compose.production.yml`, separate from the dev one, with no debug/auto-reload, database/Redis not exposed to the internet, and a reverse proxy handling HTTPS automatically; (2) a `.env.production.example` listing every real production environment variable; (3) a short, plain-language deployment checklist covering env vars, migrations, and starting the containers.
+
+**Done:**
+- **`docker-compose.production.yml` (new):** production-only compose file. `postgres` and `redis` have **no `ports:` mapping at all**, so — regardless of any host firewall rule — they are reachable only from other containers on this compose file's own internal Docker network (by service name), never from the host machine or the internet. `redis` also gets `--appendonly yes` (dev doesn't bother, since losing local dev queue/rate-limit state is a non-issue, but production shouldn't silently forget pending Celery jobs or un-rate-limit everyone on a restart). `backend`/`frontend`/`celery_worker`/`celery_beat` build from new production Dockerfiles (below) and read secrets from `.env.production`. A `caddy` service is the *only* thing bound to the host (ports 80/443).
+- **`Caddyfile` (new):** two site blocks — `{$DOMAIN}` (proxies to the frontend) and `{$API_DOMAIN}` (proxies to the backend) — using two subdomains rather than one path-based domain, because the frontend calls the backend directly from the browser via a fixed `NEXT_PUBLIC_API_URL` (see `frontend/lib/api.ts`), so a dedicated API subdomain avoids needing to strip a URL prefix on every request. Caddy issues and renews real Let's Encrypt HTTPS certificates for both domains automatically — no manual certbot/cert files needed — as long as DNS already points at the server and ports 80/443 are reachable. Also sets baseline hardening response headers (HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`).
+- **`backend/Dockerfile.production` (new):** same base image as the dev Dockerfile, but starts with `uvicorn ... --workers 4` and **no `--reload`** (that's dev-only filesystem-watching behavior with no place in production), plus a `HEALTHCHECK` hitting the existing `GET /health` endpoint.
+- **`frontend/Dockerfile.production` (new) + `next.config.js`:** added `output: "standalone"` to `next.config.js` (Next.js's minimal self-contained production build; has no effect on `next dev`), then a proper 3-stage Docker build (deps → builder → runner) that ends with just `node server.js` running as a non-root user — no full `node_modules`/dev toolchain shipped in the final image. **Important, called out in both the Dockerfile and the checklist:** `NEXT_PUBLIC_API_URL` is inlined into the browser JS bundle at Docker **build** time (a Next.js `NEXT_PUBLIC_*` behavior, not specific to this setup) — changing the API domain later requires rebuilding this image with a new `--build-arg`, not just editing `.env.production` and restarting.
+- **`.env.production.example` (new):** every environment variable the production stack needs, each with a plain-language comment on where to get the real value (own domain, real Kavenegar account, real Zarinpal merchant ID, `PAYMENT_GATEWAY_MODE=production`, a `JWT_SECRET` generated with `openssl rand -hex 32`, etc.) — deliberately using obvious `REQUIRED_...` placeholder text everywhere a real secret/value must replace it, so a leftover placeholder is easy to spot before going live.
+- **`.gitignore` fix (found while doing this):** the existing `.env` / `*.env` rules would **not** have actually ignored a real `.env.production` file — `*.env` only matches filenames *ending* in `.env` (like `foo.env`), and `.env.production` ends in `.production`, not `.env`. Added explicit `.env.production` / `.env.*.local` rules (with `.env.production.example` explicitly un-ignored) and verified with `git check-ignore` that a real `.env.production` is now correctly ignored while the `.example` file is correctly tracked.
+- **`backend/.dockerignore`:** added `celerybeat-schedule` and `uploads/` — these are runtime artifacts (a scheduler state file, and locally-uploaded campaign images), not source code, and shouldn't get baked into a fresh production image; the real uploads live on a named Docker volume in production instead.
+- **`docs/DEPLOYMENT_CHECKLIST.md` (new):** a plain-language, numbered walkthrough for the non-developer owner — prerequisites (server, DNS records, firewall ports, real SMS/payment accounts), copying `.env.production.example` to `.env.production` and what each `REQUIRED_` value actually means, building/starting the containers, running `alembic upgrade head` as an explicit one-time/per-deploy step (deliberately not automatic on every container start, to avoid multiple containers racing to migrate and to keep the operator in control of exactly when the schema changes), verifying the live site end-to-end (including one small real Zarinpal production payment), a short "redeploying later" section, and a reminder that database backups aren't automated by anything in this project yet.
+- **Validated (not full end-to-end deploy, since there's no real production server yet):** `docker compose ... config` confirms `docker-compose.production.yml` parses as valid, well-formed Compose YAML with no schema errors.
+
+**How to verify:** see `docs/DEPLOYMENT_CHECKLIST.md` for the full real-server walkthrough. To just confirm the compose file itself is well-formed without a real server:
+```
+docker compose -f docker-compose.production.yml --env-file .env.production.example config --quiet
+```
+
+**Files / modules:** `docker-compose.production.yml` (new), `Caddyfile` (new), `backend/Dockerfile.production` (new), `frontend/Dockerfile.production` (new), `frontend/next.config.js`, `.env.production.example` (new), `docs/DEPLOYMENT_CHECKLIST.md` (new), `.gitignore`, `backend/.dockerignore`.
+
+---
+
+### 2026-08-10 — Load testing script (Locust): login, dashboard, quote, wallet under 50 concurrent users
+
+**Requested:** A simple load-testing script (Locust or k6) simulating 50 concurrent users doing: log in, view dashboard, get a purchase quote, view wallet — plus a plain-language explanation of how to run it and how to read "average response time" and "error rate" (what's good vs. concerning).
+
+**Done:**
+- **Chose Locust** (over k6): it has a built-in web dashboard (`http://localhost:8089`) with live charts and a results table, which is more approachable for a non-programmer than reading k6's terminal-only text summary, and it runs via the official `locustio/locust` Docker image, so nothing new needs installing (Docker is already a project prerequisite).
+- New `loadtest/locustfile.py`: each simulated user logs in **once** (`on_start`, like a real person opening the app once, not re-logging-in on every loop), then repeatedly does `GET /dashboard/summary` (weight 3), `POST /purchase/quote` (weight 2, random realistic kWh amounts), and `GET /wallet` (weight 2), with a random 1–3 second pause between actions (`wait_time`) so it resembles a real browsing session rather than a raw hammering benchmark. 50 distinct test accounts are cycled through (not all 50 simulated users sharing one login) — see below for why that matters.
+- New `backend/scripts/seed_load_test_users.py`: creates 50 dummy accounts (`loadtest001`..`loadtest050`, password `LoadTest123!`) directly in the database (same direct-DB-write pattern as the existing `scripts/seed_staff_accounts.py`), avoiding sending 50 real SMS messages just to load-test the API. **Found while writing this:** a bare `python scripts/seed_load_test_users.py` fails with `ModuleNotFoundError: No module named 'app'` — same pre-existing quirk affects `seed_staff_accounts.py`'s own docstring instructions too; the correct invocation is `python -m scripts.seed_load_test_users` (only documented/fixed for the new script, since fixing the older script's docstring wasn't part of this request). Also had to explicitly import `app.modules.departments.models` (unused directly) so SQLAlchemy can resolve `users.department_id`'s foreign key when flushing — otherwise fails with `NoReferencedTableError`.
+- **Important gotcha found and documented:** the login endpoint's existing per-IP rate limit (20 attempts / 15 minutes, from the earlier security review) will block roughly 30 of 50 simulated logins immediately, since a load test runs from one machine (= one IP). This is the security feature working correctly, not an app bug — but it would make the load test's login numbers meaningless. `docs/LOAD_TESTING.md` walks through temporarily raising `max_requests=20` to `500` in `backend/app/modules/auth/router.py` before testing, and reverting it afterward.
+- New `docs/LOAD_TESTING.md`: the plain-language guide requested — prerequisites, the rate-limit gotcha above, creating the 50 test accounts, running Locust via Docker (`docker run ... locustio/locust ...`) or via `pip install -r loadtest/requirements.txt`, what to type into the web UI, and a table explaining **average response time** (under ~200ms good, ~200–500ms acceptable, ~500ms–1.5s concerning, over ~1.5s bad) and **error rate** (0% ideal, under ~1% usually fine, ~1–5% concerning, over ~5% bad), plus a note to also check the p95/p99 columns, not just the average.
+- **Verified for real, not just written:** ran `docker compose exec backend python -m scripts.seed_load_test_users` (created the 50 accounts), manually confirmed one account's full login → dashboard → quote → wallet flow with real `curl` calls (all `200`), then ran the actual Locust script headless for 15 seconds with 5 simulated users against the real running dev stack — **0 failures across all 4 request types** (login, dashboard, quote, wallet).
+
+**How to verify:** see `docs/LOAD_TESTING.md` for the full walkthrough. Quick version:
+```
+docker compose exec backend python -m scripts.seed_load_test_users
+docker run --rm -it -p 8089:8089 -v "${PWD}/loadtest:/mnt/locust" locustio/locust -f /mnt/locust/locustfile.py --host http://host.docker.internal:8000
+```
+Then open `http://localhost:8089`, enter 50 users / spawn rate 5 / host (pre-filled), click Start.
+
+**Files / modules:** `loadtest/locustfile.py` (new), `loadtest/requirements.txt` (new), `backend/scripts/seed_load_test_users.py` (new), `docs/LOAD_TESTING.md` (new).
+
+---
+
+### 2026-08-11 — Automated PostgreSQL backups (production)
+
+**Requested:** Add automated daily `pg_dump` backups to the production stack: a new lightweight `docker-compose.production.yml` service running on a schedule (default 03:00, configurable), gzip-compressed + timestamped, stored on their own volume (never inside `postgres_data`), with automatic deletion of local backups older than N days (default 14). No port exposure. A documented restore procedure added to `docs/DEPLOYMENT_CHECKLIST.md`. Clear success/failure logging a non-developer can check. New `.env.production.example` vars with plain-language comments. A test (or manual verification steps) proving a dump is created, old dumps get pruned, and a restore actually restores real data. A *separate, optional, not-yet-implemented* proposal for off-server (S3-compatible) upload, env-var-gated and off by default, no hardcoded credentials. Dev's `docker-compose.yml` untouched.
+
+**Done:**
+- New `backup/` folder: `Dockerfile` (built `FROM postgres:15-alpine` specifically so `pg_dump`'s version always exactly matches the real server it's backing up — a mismatched `pg_dump`/server version is a common, easy-to-miss cause of a backup that looks fine but can't actually be restored later), `entrypoint.sh`, `backup.sh`, `restore.sh`.
+- **Scheduling:** `entrypoint.sh` installs `dcron` (via `apk`, not relying on unconfirmed busybox behavior) and writes a crontab from `BACKUP_CRON` (default `0 3 * * *`) at container start. Cron jobs don't inherit the container's own environment variables, so every value `backup.sh` needs (DB credentials, `BACKUP_RETENTION_DAYS`, etc.) is written directly into the crontab file itself, not left to still be set hours later when the schedule fires.
+- **The backup itself (`backup.sh`):** `pg_dump --no-owner` (so a restore onto a server with a differently-named postgres role still works) into a plain `.sql` file, then `gzip`, named `energypardaz_YYYY-MM-DD_HHMM.sql.gz`, written first as `.sql`/renamed only after both steps succeed (never leaves a half-written file under the final name if something fails mid-dump). Stored on a brand-new dedicated `db_backups` volume — deliberately never the same volume as `postgres_data`, so a disk-full or permissions problem with backups can't touch the live database and vice versa. Every run appends one `SUCCESS` (filename + size) or `FAILURE` (with the actual `pg_dump`/gzip error printed just above it) line, with a timestamp, to `backup.log` inside that same volume — checkable non-technically with `docker compose ... exec backup tail -20 /backups/backup.log`.
+- **Retention:** after each backup, deletes local `.sql.gz` files older than `BACKUP_RETENTION_DAYS` (default 14) using `find ... -mtime`, logging a `PRUNE removed N backup(s)` line whenever it actually deletes something. "Local" is deliberate — documented clearly that this never touches an off-server copy.
+- **No exposure:** the `backup` service in `docker-compose.production.yml` has no `ports:` at all (same pattern as `postgres`/`redis`) — it doesn't even listen on a network port, it's just cron + `pg_dump`.
+- **Restore (`restore.sh`):** takes a `.sql.gz` path, prints a clear "this OVERWRITES data" warning naming the target database/host, requires typing `yes` to proceed (stripped of stray `\r` so it isn't accidentally rejected by pasted/piped input — found while testing this exact prompt), then `gunzip | psql --set=ON_ERROR_STOP=1`.
+- **`.env.production.example`:** added `BACKUP_CRON`, `BACKUP_RETENTION_DAYS`, `BACKUP_TZ` with the same plain-language comment style as the rest of the file.
+- **`docs/DEPLOYMENT_CHECKLIST.md`:** old one-paragraph "set this up yourself" backup note replaced with a full section — what it does automatically, how to check last night's backup succeeded, how to trigger one manually on demand, a full restore walkthrough, a **self-serve verification section** (commands to prove dump creation, retention pruning, and restore correctness yourself, anytime), and a clearly-separated, **not-yet-built** proposal for optional off-server (S3-compatible) upload — env-var-gated, off by default, no hardcoded credentials, explicitly awaiting an owner decision on provider/account before any code gets written for it.
+- **Two real bugs found and fixed while testing, not left in:**
+  1. All three shell scripts were saved with Windows CRLF line endings, which breaks a script's `#!/bin/sh` shebang line with a confusing "no such file or directory" instead of a clear syntax error — fixed by stripping `\r` from all three in the Dockerfile itself (`sed -i 's/\r$//'`) rather than just re-saving them once, so this can't silently come back from a future edit on Windows.
+  2. `restore.sh`'s `yes`/no confirmation prompt rejected a real `yes` answer whenever the input had a trailing `\r` (e.g. piped from certain terminals) — fixed by stripping `\r`/`\n` from the read value before comparing it.
+
+**Verified for real (not just written), against the real running dev database:**
+1. Built the image and ran `backup.sh` manually against the dev `postgres` service (over its own Docker network) — got a valid, non-empty `.sql.gz` (`gzip -t` passed) and a `SUCCESS` line in `backup.log`.
+2. Manually created a synthetic 20-day-old and a synthetic 10-day-old fake backup file, reran `backup.sh` with `BACKUP_RETENTION_DAYS=14` — the 20-day-old file was deleted, the 10-day-old one was correctly left alone, and the log recorded `PRUNE removed 1 backup(s) older than 14 days`.
+3. Reran `backup.sh` with a deliberately wrong database password — got a clean `FAILURE pg_dump failed` log line with the real Postgres authentication error printed just above it (proving failures are actually visible, not silently swallowed).
+4. Restored a real dump into a separate scratch database (`backup_restore_test`, dropped afterward) and confirmed the row counts for two different tables matched the source database **exactly**: 7,843 rows in `users`, 64,251 rows in `notifications`.
+5. Validated the full `docker-compose.production.yml` (with the new `backup` service and `db_backups` volume) via `docker compose config` and `docker compose build backup` — both succeed cleanly.
+
+**How to verify:** see `docs/DEPLOYMENT_CHECKLIST.md`'s "Automated backups" section (including "Verifying it works yourself"). Quick version, once the production stack is running:
+```
+docker compose -f docker-compose.production.yml exec backup /usr/local/bin/backup.sh
+docker compose -f docker-compose.production.yml exec backup tail -20 /backups/backup.log
+```
+
+**Files / modules:** `backup/{Dockerfile,entrypoint.sh,backup.sh,restore.sh}` (all new), `docker-compose.production.yml`, `.env.production.example`, `docs/DEPLOYMENT_CHECKLIST.md`.
+
+---
+
 ### 2026-08-21 — Fix: order payment crashed with a raw 500 on a gateway error (now matches wallet deposit)
 
 **Requested:** Small, scoped bug fix — `POST /purchase/orders/{id}/pay` crashed with a raw 500 if the payment gateway raised `PaymentGatewayError`/`PaymentConfigError` (outage, unexpected response, rejected request), instead of the clean 502 that `wallet/router.py`'s `deposit()` already returns for the exact same errors. Apply the same try/except pattern, and since the order was already marked `pending_payment` in the database *before* the gateway call, revert it back to `draft`/`failed` on failure instead of leaving it stuck in `pending_payment` forever. Add one test proving the 502 and the correct order status. Stay scoped to this one bug.
@@ -615,7 +696,8 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 - PWA / real push channel
 - Phase 2: wire real bill PDF extraction and purchase optimizer services
 - Organization multi-user accounts UI
-- Load testing before calling Phase 1 "production ready"
+- Load testing script now exists (`docs/LOAD_TESTING.md`) — still needs an owner to actually run the full 50-user test and act on the results before calling Phase 1 "production ready"
+- Automated PostgreSQL backups now exist for production (see `docs/DEPLOYMENT_CHECKLIST.md` §7) — off-server (S3-compatible) upload is a proposed, not-yet-built follow-up awaiting an owner decision on provider/account
 
 ---
 
@@ -632,4 +714,7 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 | 2026-08-10 | Added real Zarinpal wallet+order verify-payment entry (idempotency verified) |
 | 2026-08-10 | Added Zarinpal final-review entry (production switch confirmed, no code changes) |
 | 2026-08-10 | Added security review entry (3 critical/high fixes, 6 medium/low listed) |
+| 2026-08-10 | Added production deployment setup entry (compose file, Caddy HTTPS proxy, env template, deployment checklist) |
+| 2026-08-10 | Added Locust load-testing script entry (50-user login/dashboard/quote/wallet simulation, plain-language results guide) |
+| 2026-08-11 | Added automated PostgreSQL backups entry (scheduled pg_dump, retention pruning, restore procedure, verified with real data) |
 | 2026-08-21 | Added fix entry: order payment now returns a clean 502 (and reverts status) on a gateway error, matching wallet deposit |

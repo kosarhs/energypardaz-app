@@ -1,0 +1,37 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# System deps needed to build psycopg2-binary / other wheels
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq-dev gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Uploaded campaign banners live here (see core/uploads.py) - the directory
+# itself is baked in so it always exists, but the actual files are kept on
+# a named volume (see docker-compose.production.yml) so they survive image
+# rebuilds/redeploys instead of being lost with the old container.
+RUN mkdir -p /app/uploads
+
+EXPOSE 8000
+
+# Lets `docker compose ps` / orchestrators know if the app is actually
+# serving requests, not just that the process is running - uses Python
+# (not curl) since the slim base image doesn't include curl and there's no
+# reason to install it just for this.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)" || exit 1
+
+# Production differences from the dev Dockerfile:
+# - No `--reload`/`--reload-dir` - that watches the filesystem and
+#   re-imports the app on every file change, which is dev-only behavior
+#   with no place in a production container.
+# - `--workers 4` runs multiple worker PROCESSES so one slow/blocked
+#   request can't stall every other user - tune this to the host's CPU
+#   count (a common starting rule of thumb is `2 x CPU cores + 1`).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]

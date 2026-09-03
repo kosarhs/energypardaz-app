@@ -4,3 +4,8 @@ __pycache__/
 venv/
 .env
 .pytest_cache/
+# Runtime artifacts, not source code - the real thing lives on a named
+# volume in production (see docker-compose.production.yml) so it survives
+# redeploys instead of whatever happened to be on disk at build time.
+celerybeat-schedule
+uploads/

@@ -1,0 +1,46 @@
+# Caddy reverse proxy - production only (see docker-compose.production.yml).
+#
+# Caddy gets real HTTPS certificates automatically (via Let's Encrypt) for
+# every domain listed below, and renews them automatically too - as long
+# as:
+#   1. DNS for both domains already points at this server's public IP.
+#   2. Ports 80 and 443 on this server are reachable from the internet
+#      (80 is needed for the initial certificate challenge, not just 443).
+#
+# Two separate subdomains, not one domain with path-based routing, because
+# the frontend calls the backend directly from the BROWSER using a fixed
+# NEXT_PUBLIC_API_URL baked in at build time (see frontend/lib/api.ts) -
+# giving the API its own subdomain avoids needing to strip a URL prefix on
+# every request.
+
+{
+	# Receives certificate expiry/renewal-problem emails from Let's Encrypt -
+	# optional, but recommended. Set ACME_EMAIL in .env.production.
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	reverse_proxy frontend:3000
+
+	encode gzip
+
+	header {
+		# Baseline hardening headers - safe defaults for a normal web app.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}
+
+{$API_DOMAIN} {
+	reverse_proxy backend:8000
+
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}
