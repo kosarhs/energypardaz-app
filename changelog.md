@@ -701,6 +701,30 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 
 ---
 
+---
+
+## 2026-09-04 — Fix: unassigned tickets now visible to dept_admin and support_agent
+
+**Requested**
+When a customer creates a support ticket, the ticket was not showing up in the inbox of support agents or department admins. Only `super_admin` could see it. The root cause was a mismatch between the listing query (strict equality filter) and the single-ticket access check (which already allowed unassigned tickets).
+
+**Done**
+- Changed the `GET /admin/tickets` listing query in `admin/router.py` for `dept_admin`/`support_agent` roles: replaced the strict `Ticket.department_id == current_admin.department_id` equality with `OR (department_id == own_dept OR department_id IS NULL)`.
+- Unassigned tickets (newly created, not yet routed to any department) now appear in every department member's inbox.
+- Once a ticket is routed to a specific department (via `PATCH /admin/tickets/{id}`), it disappears from other departments' inboxes — cross-department isolation is preserved.
+- `super_admin` behavior is unchanged: sees all tickets.
+- `dept_admin`/`support_agent` with no department assigned still see nothing (existing `return []` guard is unchanged).
+- Updated `test_ticket_department_scoping.py`: renamed and inverted the old `test_dept_admin_listing_excludes_unassigned_tickets` → `test_dept_admin_listing_includes_unassigned_tickets`; added `test_support_agent_listing_includes_unassigned_tickets` and `test_unassigned_ticket_disappears_from_other_dept_inbox_after_assignment` to pin the new behaviour and the isolation guarantee.
+
+**How to verify**
+1. Create a ticket as a customer.
+2. Log in as a `support_agent` or `dept_admin` assigned to any department → the new unassigned ticket appears in `/admin/tickets`.
+3. Assign the ticket to department B → it disappears from department A's admin's list and appears only in department B's list.
+4. `super_admin` sees the ticket at all times.
+
+**Files / modules**
+- `backend/app/modules/admin/router.py` — `list_all_tickets()`, added `or_` to sqlalchemy import
+- `backend/tests/test_ticket_department_scoping.py` — 1 test renamed+inverted, 2 new tests added (16 total, was 14)
 ## Document history
 
 | Date | Change |
