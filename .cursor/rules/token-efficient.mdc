@@ -1,0 +1,21 @@
+---
+
+description: Token-efficient development rules
+alwaysApply: true
+-----------------
+
+# Token Efficiency
+
+* Keep context and token usage as low as possible without reducing accuracy.
+* Before acting, identify only the files and modules relevant to the task.
+* Do not read the entire codebase unless explicitly required.
+* Use targeted search first, then read only the necessary code sections.
+* Do not repeatedly inspect files or information already reviewed.
+* Avoid unnecessary refactoring, rewrites, or architecture changes.
+* Before creating new code, check for existing reusable implementations.
+* For small tasks, make the smallest necessary change.
+* Run only relevant tests after a change; run the full test suite only when justified.
+* Do not generate long explanations unless requested.
+* Do not repeat the user's requirements or previous findings unnecessarily.
+* For large tasks, create a short plan first and then execute only the required steps.
+* Prioritize correctness, minimal context, minimal changes, and minimal token usage.
