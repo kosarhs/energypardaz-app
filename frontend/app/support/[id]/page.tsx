@@ -71,6 +71,7 @@ export default function SupportTicketPage() {
     }
 
     let cancelled = false;
+    let redirecting = false;
     Promise.all([getMe(token), getTicket(token, ticketId)])
       .then(([meRes, ticketRes]) => {
         if (cancelled) return;
@@ -80,6 +81,7 @@ export default function SupportTicketPage() {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
+          redirecting = true;
           clearTokens();
           router.replace("/login");
           return;
@@ -91,7 +93,7 @@ export default function SupportTicketPage() {
         setError("در دریافت اطلاعات درخواست خطایی رخ داد. لطفاً صفحه را دوباره بار کنید.");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !redirecting) setLoading(false);
       });
 
     return () => {

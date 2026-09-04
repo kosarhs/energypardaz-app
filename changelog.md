@@ -703,6 +703,24 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 
 ---
 
+## 2026-09-04 — Fix: ticket detail page no longer flashes "خطای نامشخص." before redirect on 401
+
+**Requested**
+When an access token expired, opening `/support/{id}` briefly showed "خطای نامشخص." before navigating to `/login`. Root cause: the `.catch()` handler for 401 called `router.replace("/login")` and `return`, but `.finally()` (which always runs in JavaScript, even after a `return` in `.catch()`) still called `setLoading(false)`. With `loading=false` and `me=null, ticket=null, error=null`, the render condition `error ?? "خطای نامشخص."` fired for a split second.
+
+**Done**
+Added a `redirecting` boolean flag (local to the `useEffect`) that is set to `true` before calling `router.replace("/login")` on 401. The `.finally()` check was widened to `if (!cancelled && !redirecting)`, so `setLoading(false)` is never called when a login redirect is already in flight. `loading` stays `true` until the navigation completes — the user sees the loading spinner instead of the error state.
+
+All other error paths (404, other errors, success) are unaffected.
+
+**How to verify**
+Let the access token expire (default TTL: 15 minutes), then open a ticket detail page. The page should go straight to `/login` with no intermediate "خطای نامشخص." flash.
+
+**Files / modules**
+- `frontend/app/support/[id]/page.tsx` — 3 lines changed (1 new flag, 1 set, 1 guard)
+
+---
+
 ## 2026-09-04 — Fix: dept_admin and support_agent can now open ticket detail page
 
 **Requested**
