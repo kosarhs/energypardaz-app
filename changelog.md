@@ -740,6 +740,37 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-04 — Fix: correct sender label in ticket conversation (customer vs staff view)
+
+**Requested**
+The ticket conversation page showed wrong sender labels when a staff member opened a ticket. Customer messages were labelled "کارشناس پشتیبانی" and agent messages were labelled "شما", the exact opposite of what a staff viewer should see.
+
+**Done**
+- Backend: added `user_display_name` to `TicketDetailOut` (full_name → username → phone_number of the ticket owner). Both `GET /tickets/{id}` and `POST /tickets` (create) now include it. Agent names are deliberately NOT included anywhere in the response — customers only ever see `sender_type`.
+- Frontend: added `user_display_name: string` to the `TicketDetail` interface. Updated sender label logic in `support/[id]/page.tsx` to depend on *both* the message's `sender_type` and the viewer's `role` (`isStaffRole(me.role)`).
+
+**Logic (new):**
+
+| Viewer | sender_type=user | sender_type=agent |
+|---|---|---|
+| customer | «شما» | «کارشناس پشتیبانی» |
+| staff | `ticket.user_display_name` | «شما» |
+
+Bubble alignment and colour are unchanged (user messages still on the right with the primary colour bubble for all viewers).
+
+**How to verify**
+1. Log in as a customer, open a ticket thread — own messages show «شما», agent replies show «کارشناس پشتیبانی».
+2. Log in as dept_admin/support_agent, open the same ticket — customer messages show the customer's name, agent replies show «شما».
+3. Confirm `GET /tickets/{id}` response includes `user_display_name` but no agent name field.
+
+**Files / modules**
+- `backend/app/modules/tickets/schemas.py` — `user_display_name` added to `TicketDetailOut`
+- `backend/app/modules/tickets/router.py` — `_user_display_name()` helper + `_to_detail()` updated; `get_ticket` fetches owner
+- `frontend/lib/api.ts` — `user_display_name: string` added to `TicketDetail`
+- `frontend/app/support/[id]/page.tsx` — `isStaffRole` import + sender label logic
+
+---
+
 ## 2026-09-04 — Fix: unassigned tickets now visible to dept_admin and support_agent
 
 **Requested**

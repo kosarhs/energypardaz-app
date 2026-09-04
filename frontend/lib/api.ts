@@ -483,6 +483,11 @@ export interface Ticket {
 }
 
 export interface TicketDetail extends Ticket {
+  /** Display name of the ticket owner (customer). Built by the backend from
+   *  full_name → username → phone_number. Used by staff to label customer
+   *  messages in the conversation view. Customers only see their own ticket,
+   *  so showing this to them is safe (they already know their own name). */
+  user_display_name: string;
   messages: TicketMessage[];
 }
 

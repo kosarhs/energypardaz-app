@@ -21,6 +21,7 @@ import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { mainNavItems } from "@/lib/navigation";
+import { isStaffRole } from "@/lib/roles";
 const STATUS_LABEL: Record<TicketDetail["status"], string> = {
   open: "باز",
   in_review: "در حال بررسی",
@@ -218,7 +219,28 @@ export default function SupportTicketPage() {
           <CardHeader title="گفتگو" />
           <div className="flex flex-col gap-4">
             {ticket.messages.map((msg) => {
+              // `isUser` drives alignment and bubble colour only — not the label.
+              // customer messages (sender_type="user") sit on the right with the
+              // primary-colour bubble regardless of who is viewing the thread.
               const isUser = msg.sender_type === "user";
+
+              // Sender label depends on BOTH the message's sender_type AND the
+              // current viewer's role:
+              //
+              //  Viewer = customer:
+              //    "user" message  → «شما»  (their own message)
+              //    "agent" message → «کارشناس پشتیبانی»
+              //
+              //  Viewer = staff (support_agent / dept_admin / super_admin):
+              //    "user" message  → customer's display name (from ticket.user_display_name)
+              //    "agent" message → «شما»  (staff wrote this reply)
+              //
+              // Agent identities are never shown to customers.
+              const viewerIsStaff = isStaffRole(me.role);
+              const senderLabel = viewerIsStaff
+                ? (msg.sender_type === "agent" ? "شما" : ticket.user_display_name)
+                : (msg.sender_type === "user" ? "شما" : "کارشناس پشتیبانی");
+
               return (
                 <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
                   <div
@@ -226,7 +248,7 @@ export default function SupportTicketPage() {
                       isUser ? "bg-primary text-white" : "bg-background text-ink-900"
                     }`}
                   >
-                    <p className="text-caption font-semibold opacity-80">{isUser ? "شما" : "کارشناس پشتیبانی"}</p>
+                    <p className="text-caption font-semibold opacity-80">{senderLabel}</p>
                     <p className="whitespace-pre-wrap text-body-sm">{msg.message}</p>
                     <p className={`text-caption ${isUser ? "text-white/70" : "text-ink-500"}`}>
                       {formatDateTime(msg.created_at)}

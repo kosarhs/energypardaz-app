@@ -93,7 +93,7 @@ def create_ticket(
     db.commit()
     db.refresh(ticket)
 
-    return _to_detail(ticket, [opening_message])
+    return _to_detail(ticket, [opening_message], _user_display_name(current_user))
 
 
 @router.get("", response_model=list[TicketOut])
@@ -116,7 +116,9 @@ def get_ticket(
     messages = list(
         db.scalars(select(TicketMessage).where(TicketMessage.ticket_id == ticket.id).order_by(TicketMessage.created_at))
     )
-    return _to_detail(ticket, messages)
+    owner = db.get(User, ticket.user_id)
+    display_name = _user_display_name(owner) if owner else ticket.user_id.hex
+    return _to_detail(ticket, messages, display_name)
 
 
 @router.post("/{ticket_id}/messages", response_model=TicketMessageOut, status_code=status.HTTP_201_CREATED)
@@ -200,7 +202,12 @@ def assign_ticket_department(
     return ticket
 
 
-def _to_detail(ticket: Ticket, messages: list[TicketMessage]) -> TicketDetailOut:
+def _user_display_name(user: User) -> str:
+    """Customer display name for the conversation view — full_name → username → phone."""
+    return user.full_name or user.username or user.phone_number
+
+
+def _to_detail(ticket: Ticket, messages: list[TicketMessage], user_display_name: str) -> TicketDetailOut:
     return TicketDetailOut(
         id=ticket.id,
         department_id=ticket.department_id,
@@ -212,5 +219,6 @@ def _to_detail(ticket: Ticket, messages: list[TicketMessage]) -> TicketDetailOut
         closed_at=ticket.closed_at,
         created_at=ticket.created_at,
         updated_at=ticket.updated_at,
+        user_display_name=user_display_name,
         messages=[TicketMessageOut.model_validate(m) for m in messages],
     )

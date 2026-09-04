@@ -34,6 +34,13 @@ class TicketOut(BaseModel):
 
 
 class TicketDetailOut(TicketOut):
+    # Display name of the ticket owner (the customer who opened this ticket).
+    # Built from full_name → username → phone_number, whichever is first
+    # non-empty. Safe to include: customers already know their own name; staff
+    # legitimately need it to label customer messages in the conversation view.
+    # Agent identities are deliberately NOT included here - customers never
+    # see a real agent name, only "کارشناس پشتیبانی".
+    user_display_name: str
     messages: list[TicketMessageOut]
 
 
