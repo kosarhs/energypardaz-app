@@ -9,6 +9,7 @@ import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { JalaliDatePicker } from "@/components/ui/JalaliDatePicker";
 import {
   ApiError,
   type Bill,
@@ -46,13 +47,23 @@ const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
   cancelled: "danger",
 };
 
+/** Returns today's date as a Gregorian "YYYY-MM-DD" string using LOCAL time
+ *  (not UTC) so users near a day boundary never see tomorrow's date. */
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
+/** Returns the first day of the current month as a Gregorian "YYYY-MM-DD"
+ *  string using LOCAL time. */
 function firstOfMonthIso(): string {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}-01`;
 }
 
 export default function PurchasePage() {
@@ -333,13 +344,16 @@ export default function PurchasePage() {
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Input
+                <JalaliDatePicker
                   label="از تاریخ"
-                  type="date"
                   value={periodStart}
-                  onChange={(e) => setPeriodStart(e.target.value)}
+                  onChange={setPeriodStart}
                 />
-                <Input label="تا تاریخ" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+                <JalaliDatePicker
+                  label="تا تاریخ"
+                  value={periodEnd}
+                  onChange={setPeriodEnd}
+                />
               </div>
 
               {quoteError && <p className="text-body-sm text-danger">{quoteError}</p>}

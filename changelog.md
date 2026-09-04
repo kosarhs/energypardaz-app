@@ -701,6 +701,40 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 
 ---
 
+---
+
+## 2026-09-04 — Jalali (Shamsi) date picker for electricity purchase
+
+**Requested**
+Replace the browser-native `<input type="date">` fields for "از تاریخ" (period_start) and "تا تاریخ" (period_end) on the Quick Purchase page with a Jalali (Persian/Shamsi) date picker so Iranian users can select dates in the calendar they're familiar with.
+
+**Done**
+- Added `jalaali-js` v2.0.1 (+ `@types/jalaali-js`) as a frontend dependency for client-side Jalali ↔ Gregorian conversion.
+- Created `frontend/components/ui/JalaliDatePicker.tsx` — a new reusable component that:
+  - Displays the currently-selected date in Jalali notation (e.g. ۱۴۰۵/۰۶/۱۳) using Persian digits.
+  - Opens a dropdown panel with three `<select>` knobs (سال / ماه / روز) rendered in Jalali.
+  - On any selection change, **immediately converts to Gregorian and calls `onChange` with a `YYYY-MM-DD` string** — the caller's state always holds Gregorian.
+  - Uses `jalaali.toGregorian(jy, jm, jd)` with plain integers (no `Date` object) so timezone offsets can never shift the date by one day.
+  - Clamps the day automatically when switching to a shorter month (e.g. اسفند 29 vs 30 days in a leap year).
+  - Styled with the existing design-system tokens (border, rounded-xl, primary focus ring, IRANSans font, RTL) to match the rest of the app.
+- Updated `frontend/app/purchase/page.tsx`:
+  - Replaced both `<Input type="date">` fields with `<JalaliDatePicker>`.
+  - Fixed `todayIso()` and `firstOfMonthIso()` to use `getFullYear/Month/Date` (local clock) instead of `toISOString()` (UTC) to avoid the same off-by-one-day timezone issue.
+  - `periodStart` and `periodEnd` state types are unchanged — both remain Gregorian `YYYY-MM-DD` strings, so `period_end < period_start` validation and the `createOrder` API call work without any modification.
+- **Backend, database, API types, and all other pages are untouched.**
+
+**How to verify**
+1. Open `/purchase`, click "از تاریخ" — a Jalali dropdown appears showing سال/ماه/روز in Persian digits.
+2. Select ۱۴۰۵ / شهریور / ۱۳ → the button shows "۱۴۰۵/۰۶/۱۳". Enter kWh values, click "دریافت قیمت" then "تایید و خرید" — the created order's `period_start` in the response JSON should be `"2026-09-04"`.
+3. Set "تا تاریخ" earlier than "از تاریخ" — the "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد" error still fires correctly.
+
+**Files / modules**
+- `frontend/components/ui/JalaliDatePicker.tsx` ← new file
+- `frontend/app/purchase/page.tsx` ← JalaliDatePicker import + usage, fixed todayIso/firstOfMonthIso
+- `frontend/package.json` + `frontend/package-lock.json` ← jalaali-js dependency added
+
+---
+
 ## Document history
 
 | Date | Change |
