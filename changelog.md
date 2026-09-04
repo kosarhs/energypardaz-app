@@ -703,6 +703,25 @@ docker compose exec backend pytest tests/test_payment_verify.py tests/test_secur
 
 ---
 
+## 2026-09-04 — Fix: dept_admin and support_agent can now open ticket detail page
+
+**Requested**
+Clicking on a ticket in the admin panel (`/admin/tickets`) showed "خطای نامشخص" and redirected back instead of opening the ticket conversation.
+
+**Done**
+Removed the `redirectStaffAwayFromCustomerPage` call and its import from `frontend/app/support/[id]/page.tsx`. That guard exists to bounce staff away from pure-customer pages (dashboard, purchase, wallet, etc.) but was incorrectly applied to the ticket detail page, which staff legitimately need to use. Without the guard, the page now correctly renders the ticket detail — subject, messages, and reply form — for any authenticated staff member.
+
+**How to verify**
+1. Log in as `dept_admin` or `support_agent` (with a department assigned).
+2. Open `/admin/tickets` → a ticket appears in the list.
+3. Click the conversation button → `/support/{id}` opens and shows the ticket thread.
+4. Verify a `customer` still sees only their own tickets, and a different customer's token still gets 404.
+
+**Files / modules**
+- `frontend/app/support/[id]/page.tsx` — removed 2 lines (import + redirect guard)
+
+---
+
 ## 2026-09-04 — Fix: unassigned tickets now visible to dept_admin and support_agent
 
 **Requested**
