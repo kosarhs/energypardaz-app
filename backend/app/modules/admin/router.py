@@ -45,7 +45,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings as app_settings
@@ -375,13 +375,24 @@ def list_all_tickets(
         if department_id is not None:
             stmt = stmt.where(Ticket.department_id == department_id)
     else:
-        # `dept_admin`/`support_agent` are department-scoped per spec §10 -
-        # the `department_id` query param is ignored (not honored as an
-        # escape hatch) and their own department is forced instead. No
-        # department assigned means nothing to see yet.
+        # `dept_admin`/`support_agent` are department-scoped per spec §10.
+        # A staff member with no department assigned has no inbox at all.
         if current_admin.department_id is None:
             return []
-        stmt = stmt.where(Ticket.department_id == current_admin.department_id)
+        # Show tickets in their own department AND tickets not yet routed to
+        # any department (department_id IS NULL). Unassigned tickets appear
+        # in every department-member's inbox so they can claim/assign them;
+        # once a ticket is routed to a specific department, only that
+        # department's members (and super_admin) see it — tickets assigned to
+        # a *different* department remain invisible, consistent with the
+        # existing `_require_ticket_department_access` check (which already
+        # treats NULL as "claimable by any department member").
+        stmt = stmt.where(
+            or_(
+                Ticket.department_id == current_admin.department_id,
+                Ticket.department_id.is_(None),
+            )
+        )
 
     stmt = stmt.order_by(Ticket.created_at.desc())
     return list(db.scalars(stmt))

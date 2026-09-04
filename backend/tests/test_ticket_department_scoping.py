@@ -73,23 +73,58 @@ def test_support_agent_only_sees_tickets_in_own_department(
     assert other_ticket["id"] not in ids
 
 
-def test_dept_admin_listing_excludes_unassigned_tickets(
+def test_dept_admin_listing_includes_unassigned_tickets(
     api: TestClient, auth_headers: dict, dept_admin_with_department_headers: dict
 ) -> None:
     """
-    Unlike the single-ticket access check (`_require_ticket_department_access`,
-    which treats an unassigned ticket as fair game to claim), `GET
-    /admin/tickets`'s listing filter is a strict `department_id ==
-    current_admin.department_id` equality - it does NOT surface unassigned
-    tickets for `dept_admin`/`support_agent` to browse. Only `super_admin`
-    (or a direct-by-id lookup once a `dept_admin` already knows the ID, see
-    `test_dept_admin_can_claim_an_unassigned_ticket_into_own_department`
-    below) sees the unassigned pool.
+    Unassigned tickets (department_id IS NULL) must appear in a dept_admin's
+    GET /admin/tickets inbox so they can discover and claim them.  This is
+    consistent with `_require_ticket_department_access`, which already treats
+    NULL as "claimable by any department member".  Once claimed (assigned to a
+    specific department), only that department's members see it.
     """
     unassigned = _create_ticket(api, auth_headers, subject="Not yet routed")
 
     listed = api.get("/admin/tickets", headers=dept_admin_with_department_headers)
-    assert not any(t["id"] == unassigned["id"] for t in listed.json())
+    assert listed.status_code == 200
+    assert any(t["id"] == unassigned["id"] for t in listed.json())
+
+
+def test_support_agent_listing_includes_unassigned_tickets(
+    api: TestClient, auth_headers: dict, support_agent_with_department_headers: dict
+) -> None:
+    """Same inbox rule applies to support_agent: unassigned tickets are visible."""
+    unassigned = _create_ticket(api, auth_headers, subject="Agent should see this")
+
+    listed = api.get("/admin/tickets", headers=support_agent_with_department_headers)
+    assert listed.status_code == 200
+    assert any(t["id"] == unassigned["id"] for t in listed.json())
+
+
+def test_unassigned_ticket_disappears_from_other_dept_inbox_after_assignment(
+    api: TestClient,
+    auth_headers: dict,
+    dept_admin_with_department_headers: dict,
+    super_admin_headers: dict,
+    department_b: str,
+) -> None:
+    """
+    Once a previously-unassigned ticket is routed to department B, it must
+    no longer appear in department A's inbox (the dept_admin fixture belongs
+    to department A).
+    """
+    ticket = _create_ticket(api, auth_headers, subject="Claim then hide from A")
+
+    # Confirm it's visible while still unassigned
+    before = api.get("/admin/tickets", headers=dept_admin_with_department_headers)
+    assert any(t["id"] == ticket["id"] for t in before.json())
+
+    # Route to department B (a different department)
+    api.patch(f"/admin/tickets/{ticket['id']}", json={"department_id": department_b}, headers=super_admin_headers)
+
+    # Now department A's admin must NOT see it anymore
+    after = api.get("/admin/tickets", headers=dept_admin_with_department_headers)
+    assert not any(t["id"] == ticket["id"] for t in after.json())
 
 
 def test_dept_admin_with_no_department_sees_nothing(api: TestClient, auth_headers: dict, dept_admin_headers: dict) -> None:
