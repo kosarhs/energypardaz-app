@@ -130,6 +130,22 @@ _Nothing pending in this file yet. Add new work here first._
 
 ---
 
+## 2026-09-05 — Admin customer list shows all registered customers
+
+**Requested:** `/admin/customers` should list every registered customer, including those not yet assigned to a department. `dept_admin` was only seeing customers already assigned to their department (empty state: «هنوز مشتری‌ای به این دپارتمان اختصاص داده نشده است»).
+
+**Done:**
+- `GET /admin/customers` now returns all `role=customer` accounts for both `dept_admin` and `super_admin` (including `department_id=NULL`).
+- Admin panel RBAC is unchanged (`dept_admin` / `super_admin` only; `support_agent` still 403).
+- Customer 360 detail endpoints stay department-scoped for `dept_admin`.
+- List page copy now says all registered customers, not department-assigned only.
+
+**How to verify:** Log in as `dept_admin` → Admin → پرونده مشتریان. Unassigned customers appear in the table. Customer/support_agent still cannot open `/admin/customers`.
+
+**Files / modules:** `backend/app/modules/admin/router.py`, `frontend/app/admin/customers/page.tsx`, `backend/tests/test_customer360_endpoints.py`
+
+---
+
 ## Chronological delivery log
 
 ### 2025–2026 — Phase 0: scaffolding

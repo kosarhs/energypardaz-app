@@ -75,11 +75,7 @@ export default function AdminCustomersPage() {
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <h1 className="text-heading-2 text-ink-900">پرونده مشتریان</h1>
-          <p className="text-body-sm text-ink-500">
-            {me.role === "dept_admin"
-              ? "مشتریان اختصاص‌داده‌شده به دپارتمان شما"
-              : "تمام مشتریان سامانه"}
-          </p>
+          <p className="text-body-sm text-ink-500">تمام مشتریان ثبت‌نام‌شده در سامانه</p>
         </div>
 
         {/* Search */}
@@ -107,7 +103,7 @@ export default function AdminCustomersPage() {
             <div className="flex flex-col items-center gap-3 p-10 text-center">
               <UserCircle size={40} className="text-ink-300" />
               <p className="text-body text-ink-500">
-                {search ? "مشتری‌ای با این مشخصات یافت نشد." : "هنوز مشتری‌ای به این دپارتمان اختصاص داده نشده است."}
+                {search ? "مشتری‌ای با این مشخصات یافت نشد." : "هنوز مشتری‌ای در سامانه ثبت نشده است."}
               </p>
             </div>
           ) : (

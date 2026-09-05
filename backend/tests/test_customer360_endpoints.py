@@ -1,14 +1,14 @@
 """
 Tests for Customer 360 endpoints - GET /admin/customers[/{id}].
 
-Architecture: Customer ownership is determined by User.department_id, NOT by
-Ticket.department_id.  A customer is visible to a dept_admin only when
-their User.department_id == admin's department_id.
+Architecture: GET /admin/customers lists every role=customer account
+(including department_id=NULL).  Per-customer detail endpoints still
+scope dept_admin by User.department_id.
 
 Covers the required security/scoping scenarios:
 1. dept_admin sees customer assigned to their own department.
-2. dept_admin does NOT see customer assigned to a different department.
-3. dept_admin without department_id sees nobody.
+2. dept_admin also sees customer assigned to a different department (list).
+3. dept_admin without department_id still sees the full customer list.
 4. super_admin sees all customers.
 5. Customer WITH department_id but WITHOUT any Ticket is still visible (key test).
 6. Staff users never appear in /admin/customers.
@@ -66,40 +66,39 @@ def test_dept_admin_sees_customer_in_own_department(
 
 
 # ---------------------------------------------------------------------------
-# Test 2: dept_admin does NOT see customer assigned to a different department
+# Test 2: dept_admin list includes customers assigned to a different department
 # ---------------------------------------------------------------------------
 
-def test_dept_admin_cannot_see_customer_in_different_department(
+def test_dept_admin_list_includes_customer_in_different_department(
     api: TestClient,
     user_a: dict,
     dept_admin_with_department_headers: dict,
     department_b: str,
 ) -> None:
-    # Assign customer to dept_b — admin is in dept_a
     _assign_customer_to_dept(user_a["phone"], department_b)
 
     r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
     assert r.status_code == 200
     phones = [c["phone_number"] for c in r.json()]
-    assert user_a["phone"] not in phones
+    assert user_a["phone"] in phones
 
 
 # ---------------------------------------------------------------------------
-# Test 3: dept_admin without department_id sees nobody
+# Test 3: dept_admin without department_id still sees the customer list
 # ---------------------------------------------------------------------------
 
-def test_dept_admin_without_department_sees_no_customers(
+def test_dept_admin_without_department_sees_customers(
     api: TestClient,
     user_a: dict,
     dept_admin_headers: dict,
     department_a: str,
 ) -> None:
-    # customer assigned to dept_a, but admin has no department
     _assign_customer_to_dept(user_a["phone"], department_a)
 
     r = api.get("/admin/customers", headers=dept_admin_headers)
     assert r.status_code == 200
-    assert r.json() == []
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] in phones
 
 
 # ---------------------------------------------------------------------------
@@ -298,18 +297,17 @@ def test_super_admin_can_assign_department_to_customer(
 
 
 # ---------------------------------------------------------------------------
-# Test: Customer with NULL department_id not visible to any dept_admin
+# Test: Customer with NULL department_id is visible on the list
 # ---------------------------------------------------------------------------
 
-def test_unassigned_customer_not_visible_to_dept_admin(
+def test_unassigned_customer_visible_to_dept_admin_list(
     api: TestClient,
     user_a: dict,
     dept_admin_with_department_headers: dict,
 ) -> None:
-    # Ensure user_a has no department
     _assign_customer_to_dept(user_a["phone"], None)
 
     r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
     assert r.status_code == 200
     phones = [c["phone_number"] for c in r.json()]
-    assert user_a["phone"] not in phones
+    assert user_a["phone"] in phones

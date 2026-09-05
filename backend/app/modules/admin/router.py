@@ -351,21 +351,13 @@ def list_customers(
     db: Session = Depends(get_db),
 ) -> list[User]:
     """
-    Lists customers accessible to the current admin.
+    Lists every registered customer (role=customer) for Customer 360.
 
-    - super_admin: all users with role=customer.
-    - dept_admin: only customers whose User.department_id matches the
-      admin's own department.  Returns [] when the admin has no department.
+    super_admin and dept_admin both see the full list, including customers
+    with department_id=NULL.  Panel access is still gated by
+    CUSTOMER_360_ROLES; per-customer detail endpoints stay department-scoped.
     """
-    if current_admin.role == UserRole.super_admin:
-        stmt = select(User).where(User.role == UserRole.customer)
-    else:
-        if current_admin.department_id is None:
-            return []
-        stmt = select(User).where(
-            User.role == UserRole.customer,
-            User.department_id == current_admin.department_id,
-        )
+    stmt = select(User).where(User.role == UserRole.customer)
 
     if is_active is not None:
         stmt = stmt.where(User.is_active == is_active)
