@@ -740,6 +740,32 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-05 — Customer 360 Phase 1: backend foundation for dept_admin customer profiles
+
+**Requested**
+A `dept_admin` should be able to view profiles of customers who have tickets in their department. A `super_admin` should see all customers.
+
+**Done**
+- Added `CustomerSummaryOut` and `CustomerProfileOut` schemas to `admin/schemas.py` — both explicitly exclude `password_hash`, JWT tokens, and all authentication credentials.
+- Added `_get_customer_or_404()` helper in `admin/router.py`: enforces department scoping server-side; returns 404 (not 403) for both "customer not found" and "not in your department" to prevent ID enumeration.
+- `GET /admin/customers` — lists customers. `dept_admin` sees only customers with ≥1 ticket in their department (JOIN + DISTINCT prevents duplicates). `super_admin` sees all `role=customer` users. Supports `search` (name/phone/company/national_id) and `is_active` filters.
+- `GET /admin/customers/{id}` — returns full safe profile. Same scoping rules as above.
+- Added 11 tests in `test_customer360_endpoints.py` covering all 8 required security scenarios plus extras.
+- No new models, no migrations, no frontend changes, no changes to existing endpoints.
+
+**How to verify**
+1. Log in as `dept_admin` (department assigned) — `GET /admin/customers` returns customers who have tickets routed to your department.
+2. Try to access a customer from a different department → 404.
+3. Log in as `super_admin` → sees all customers.
+4. Confirm no `password_hash` in any response.
+
+**Files / modules**
+- `backend/app/modules/admin/schemas.py` — `CustomerSummaryOut`, `CustomerProfileOut`
+- `backend/app/modules/admin/router.py` — `CUSTOMER_360_ROLES`, `_get_customer_or_404()`, `list_customers()`, `get_customer()`
+- `backend/tests/test_customer360_endpoints.py` — 11 new tests
+
+---
+
 ## 2026-09-04 — Fix: correct sender label in ticket conversation (customer vs staff view)
 
 **Requested**

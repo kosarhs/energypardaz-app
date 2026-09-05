@@ -69,6 +69,8 @@ from app.modules.admin.schemas import (
     AdminUserUpdateIn,
     AdminWalletWithdrawalOut,
     AuditLogOut,
+    CustomerProfileOut,
+    CustomerSummaryOut,
     DepartmentCreateIn,
     DepartmentOut,
     DepartmentUpdateIn,
@@ -92,6 +94,8 @@ from app.modules.wallet.service import TransactionAlreadyResolvedError, resolve_
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 SUPER_ADMIN_ONLY = (UserRole.super_admin,)
+# Customer 360: dept_admin sees their own-department customers; super_admin sees all.
+CUSTOMER_360_ROLES = (UserRole.dept_admin, UserRole.super_admin)
 # `dept_admin` keeps the support (not sales) report per spec §8's
 # "per-department performance report" note - see module docstring.
 ADMIN_ROLES = (UserRole.dept_admin, UserRole.super_admin)
@@ -263,6 +267,118 @@ def update_user(
     db.commit()
     db.refresh(user)
     return user
+
+
+# ---------------------------------------------------------------------------
+# Customer 360 - GET /admin/customers[/{id}]
+# Accessible by dept_admin (own-department customers only) and super_admin.
+# A "customer of department X" is any User(role=customer) who has at least
+# one Ticket with Ticket.department_id == X.  There is no direct FK from
+# customers to departments, so the link is always computed via tickets.
+# ---------------------------------------------------------------------------
+
+
+def _get_customer_or_404(
+    db: Session,
+    customer_id: uuid.UUID,
+    current_admin: User,
+) -> User:
+    """
+    Returns a User(role=customer) the current admin may access, or 404.
+
+    super_admin → any customer.
+    dept_admin  → only customers who have ≥1 ticket in their department.
+
+    404 is returned instead of 403 so callers cannot enumerate which
+    customer IDs exist by probing with different admin tokens.
+    """
+    customer = db.scalar(
+        select(User).where(User.id == customer_id, User.role == UserRole.customer)
+    )
+    if customer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+
+    if current_admin.role == UserRole.super_admin:
+        return customer
+
+    # dept_admin: must have a department and the customer must have a ticket there.
+    if current_admin.department_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+
+    in_dept = db.scalar(
+        select(Ticket.id).where(
+            Ticket.user_id == customer_id,
+            Ticket.department_id == current_admin.department_id,
+        ).limit(1)
+    )
+    if in_dept is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+
+    return customer
+
+
+@router.get("/customers", response_model=list[CustomerSummaryOut])
+def list_customers(
+    search: str | None = Query(
+        default=None,
+        description="Case-insensitive partial match on phone_number, username, full_name, company_name, or national_id_or_reg.",
+    ),
+    is_active: bool | None = Query(default=None),
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[User]:
+    """
+    Lists customers accessible to the current admin.
+
+    - super_admin: all users with role=customer.
+    - dept_admin: only customers who have at least one ticket in the admin's
+      own department.  Uses DISTINCT so a customer with multiple tickets
+      appears only once.  If the admin has no department_id set, returns [].
+    """
+    if current_admin.role == UserRole.super_admin:
+        stmt = select(User).where(User.role == UserRole.customer)
+    else:
+        if current_admin.department_id is None:
+            return []
+        stmt = (
+            select(User)
+            .join(Ticket, Ticket.user_id == User.id)
+            .where(
+                User.role == UserRole.customer,
+                Ticket.department_id == current_admin.department_id,
+            )
+            .distinct()
+        )
+
+    if is_active is not None:
+        stmt = stmt.where(User.is_active == is_active)
+    if search:
+        pattern = f"%{search}%"
+        stmt = stmt.where(
+            User.phone_number.ilike(pattern)
+            | User.username.ilike(pattern)
+            | User.full_name.ilike(pattern)
+            | User.company_name.ilike(pattern)
+            | User.national_id_or_reg.ilike(pattern)
+        )
+
+    stmt = stmt.order_by(User.created_at.desc())
+    return list(db.scalars(stmt))
+
+
+@router.get("/customers/{customer_id}", response_model=CustomerProfileOut)
+def get_customer(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> User:
+    """
+    Returns the full safe profile for a single customer.
+
+    dept_admin: scoped to customers in their own department (404 otherwise).
+    super_admin: unrestricted.
+    """
+    return _get_customer_or_404(db, customer_id, current_admin)
 
 
 # ---------------------------------------------------------------------------

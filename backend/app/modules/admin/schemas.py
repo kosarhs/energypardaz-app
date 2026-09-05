@@ -34,6 +34,49 @@ class AdminUserOut(BaseModel):
     updated_at: datetime
 
 
+# ---------------------------------------------------------------------------
+# Customer 360 - safe schemas that deliberately omit every auth credential.
+# Never include: password, password_hash, JWT, access_token, refresh_token.
+# ---------------------------------------------------------------------------
+
+
+class CustomerSummaryOut(BaseModel):
+    """Safe summary for the customer list (GET /admin/customers).
+    Kept intentionally minimal — only fields useful for search/identification."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    phone_number: str
+    username: str | None
+    full_name: str | None
+    company_name: str | None
+    national_id_or_reg: str | None
+    role: UserRole          # always "customer" — confirms no staff data leaks through
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class CustomerProfileOut(BaseModel):
+    """Full safe profile for the customer detail view (GET /admin/customers/{id}).
+    Includes every customer-facing field except authentication credentials."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    phone_number: str
+    username: str | None
+    full_name: str | None
+    company_name: str | None
+    national_id_or_reg: str | None
+    role: UserRole
+    is_active: bool
+    marketing_opt_in: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 class AdminUserUpdateIn(BaseModel):
     """
     Every field optional - send only what you want to change. The whole
