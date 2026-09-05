@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   BarChart3,
   Building2,
+  ClipboardList,
   FileText,
   LayoutDashboard,
   LifeBuoy,
@@ -40,6 +41,7 @@ export const mainNavItems: SidebarNavItem[] = [
  */
 export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => boolean })[] = [
   { label: "داشبورد", href: "/admin", icon: <LayoutDashboard size={18} />, permission: AdminPermission.dashboard },
+  { label: "پرونده مشتریان", href: "/admin/customers", icon: <ClipboardList size={18} />, permission: AdminPermission.customers },
   { label: "درخواست‌های پشتیبانی", href: "/admin/tickets", icon: <Ticket size={18} />, permission: AdminPermission.tickets },
   { label: "کاربران", href: "/admin/users", icon: <Users size={18} />, permission: AdminPermission.users },
   { label: "بخش‌ها", href: "/admin/departments", icon: <Building2 size={18} />, permission: AdminPermission.departments },

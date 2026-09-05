@@ -941,3 +941,105 @@ export interface SystemSettings {
 export function getSystemSettings(accessToken: string): Promise<SystemSettings> {
   return authGet("/admin/settings", accessToken);
 }
+
+// ---------------------------------------------------------------------------
+// Customer 360 — types and API client functions
+// ---------------------------------------------------------------------------
+
+/** Minimal customer row for the list view. */
+export interface AdminCustomerSummary {
+  id: string;
+  phone_number: string;
+  username: string | null;
+  full_name: string | null;
+  company_name: string | null;
+  national_id_or_reg: string | null;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Full safe profile — never contains password_hash or auth credentials. */
+export interface AdminCustomerProfile {
+  id: string;
+  phone_number: string;
+  username: string | null;
+  full_name: string | null;
+  company_name: string | null;
+  national_id_or_reg: string | null;
+  role: UserRole;
+  department_id: string | null;
+  is_active: boolean;
+  marketing_opt_in: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomerOverview {
+  wallet_balance: string;
+  open_ticket_count: number;
+  monthly_savings: string;
+  cumulative_savings: string;
+}
+
+export function getAdminCustomers(
+  accessToken: string,
+  filters?: { search?: string; is_active?: boolean }
+): Promise<AdminCustomerSummary[]> {
+  const params = new URLSearchParams();
+  if (filters?.search) params.set("search", filters.search);
+  if (filters?.is_active !== undefined) params.set("is_active", String(filters.is_active));
+  const query = params.toString();
+  return authGet(`/admin/customers${query ? `?${query}` : ""}`, accessToken);
+}
+
+export function getAdminCustomer(accessToken: string, customerId: string): Promise<AdminCustomerProfile> {
+  return authGet(`/admin/customers/${customerId}`, accessToken);
+}
+
+export function getAdminCustomerOverview(accessToken: string, customerId: string): Promise<CustomerOverview> {
+  return authGet(`/admin/customers/${customerId}/overview`, accessToken);
+}
+
+export function getAdminCustomerOrders(accessToken: string, customerId: string): Promise<Order[]> {
+  return authGet(`/admin/customers/${customerId}/orders`, accessToken);
+}
+
+export function getAdminCustomerConsumption(
+  accessToken: string,
+  customerId: string,
+  months = 6
+): Promise<ConsumptionHistoryPoint[]> {
+  return authGet(`/admin/customers/${customerId}/consumption?months=${months}`, accessToken);
+}
+
+export function getAdminCustomerWallet(accessToken: string, customerId: string): Promise<Wallet> {
+  return authGet(`/admin/customers/${customerId}/wallet`, accessToken);
+}
+
+export function getAdminCustomerWalletTransactions(
+  accessToken: string,
+  customerId: string
+): Promise<WalletTransaction[]> {
+  return authGet(`/admin/customers/${customerId}/wallet/transactions`, accessToken);
+}
+
+export function getAdminCustomerTransactions(
+  accessToken: string,
+  customerId: string
+): Promise<PaymentTransaction[]> {
+  return authGet(`/admin/customers/${customerId}/transactions`, accessToken);
+}
+
+export function getAdminCustomerInvoices(accessToken: string, customerId: string): Promise<Invoice[]> {
+  return authGet(`/admin/customers/${customerId}/invoices`, accessToken);
+}
+
+export function getAdminCustomerBills(accessToken: string, customerId: string): Promise<Bill[]> {
+  return authGet(`/admin/customers/${customerId}/bills`, accessToken);
+}
+
+export function getAdminCustomerTickets(accessToken: string, customerId: string): Promise<AdminTicket[]> {
+  return authGet(`/admin/customers/${customerId}/tickets`, accessToken);
+}

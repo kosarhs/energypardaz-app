@@ -1,0 +1,579 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import {
+  ArrowRight,
+  PiggyBank,
+  Ticket as TicketIcon,
+  TrendingUp,
+  Wallet as WalletIcon,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import { AdminShell } from "@/components/layout/AdminShell";
+import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { KpiCard } from "@/components/ui/KpiCard";
+import { Tabs } from "@/components/ui/Tabs";
+import {
+  type AdminCustomerProfile,
+  type AdminTicket,
+  type Bill,
+  type ConsumptionHistoryPoint,
+  type CustomerOverview,
+  type Invoice,
+  type Order,
+  type PaymentTransaction,
+  type Wallet,
+  type WalletTransaction,
+  ApiError,
+  getAdminCustomer,
+  getAdminCustomerBills,
+  getAdminCustomerConsumption,
+  getAdminCustomerInvoices,
+  getAdminCustomerOrders,
+  getAdminCustomerOverview,
+  getAdminCustomerTickets,
+  getAdminCustomerTransactions,
+  getAdminCustomerWallet,
+  getAdminCustomerWalletTransactions,
+} from "@/lib/api";
+import { getAccessToken } from "@/lib/auth-storage";
+import { toPersianMessage } from "@/lib/errors";
+import { formatDate, formatDateTime, formatMonthShort, formatNumber, formatToman } from "@/lib/format";
+import { AdminPermission } from "@/lib/roles";
+import { useAdminGuard } from "@/lib/useAdminGuard";
+
+const TABS = [
+  { id: "profile",      label: "پروفایل" },
+  { id: "consumption",  label: "مصرف برق" },
+  { id: "orders",       label: "خریدها" },
+  { id: "wallet",       label: "کیف پول" },
+  { id: "transactions", label: "تراکنش‌ها" },
+  { id: "invoices",     label: "فاکتورها" },
+  { id: "bills",        label: "قبض‌ها" },
+  { id: "tickets",      label: "تیکت‌ها" },
+];
+
+const ORDER_STATUS_LABEL: Record<Order["status"], string> = {
+  draft: "پیش‌نویس",
+  pending_payment: "در انتظار پرداخت",
+  paid: "پرداخت‌شده",
+  failed: "ناموفق",
+  cancelled: "لغو‌شده",
+};
+const ORDER_STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
+  draft: "neutral", pending_payment: "warning", paid: "success", failed: "danger", cancelled: "danger",
+};
+const TICKET_STATUS_LABEL: Record<string, string> = {
+  open: "باز", in_review: "بررسی", assigned: "ارجاع", closed: "بسته",
+};
+const TICKET_STATUS_BADGE: Record<string, BadgeVariant> = {
+  open: "warning", in_review: "primary", assigned: "primary", closed: "neutral",
+};
+const TRANSACTION_STATUS_LABEL: Record<string, string> = { success: "موفق", pending: "در انتظار", failed: "ناموفق" };
+const TRANSACTION_STATUS_BADGE: Record<string, BadgeVariant> = { success: "success", pending: "warning", failed: "danger" };
+const WALLET_TYPE_LABEL: Record<string, string> = { deposit: "واریز", withdraw: "برداشت" };
+const WALLET_STATUS_BADGE: Record<string, BadgeVariant> = { success: "success", pending: "warning", failed: "danger" };
+const INVOICE_TYPE_LABEL: Record<string, string> = { proforma: "پیش‌فاکتور", final: "فاکتور نهایی" };
+const INVOICE_STATUS_BADGE: Record<string, BadgeVariant> = { open: "warning", closed: "success", cancelled: "danger" };
+
+function EmptyState({ msg }: { msg: string }) {
+  return <p className="py-8 text-center text-body-sm text-ink-500">{msg}</p>;
+}
+function LoadingState() {
+  return <p className="py-8 text-center text-body-sm text-ink-500">در حال بارگذاری...</p>;
+}
+function ErrorState({ msg, onRetry }: { msg: string; onRetry?: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-3 py-8">
+      <p className="text-body-sm text-danger">{msg}</p>
+      {onRetry && <Button variant="outline" size="sm" onClick={onRetry}>تلاش مجدد</Button>}
+    </div>
+  );
+}
+
+export default function CustomerDetailPage() {
+  const router = useRouter();
+  const params = useParams<{ id: string }>();
+  const customerId = params.id;
+
+  const { me, loading: guardLoading, error: guardError } = useAdminGuard(AdminPermission.customers);
+
+  const [profile, setProfile] = useState<AdminCustomerProfile | null>(null);
+  const [overview, setOverview] = useState<CustomerOverview | null>(null);
+  const [initLoading, setInitLoading] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState("profile");
+  const [loadedTabs, setLoadedTabs] = useState<Set<string>>(new Set());
+
+  // Tab data states
+  const [consumption, setConsumption] = useState<ConsumptionHistoryPoint[] | null>(null);
+  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [walletTxns, setWalletTxns] = useState<WalletTransaction[] | null>(null);
+  const [transactions, setTransactions] = useState<PaymentTransaction[] | null>(null);
+  const [invoices, setInvoices] = useState<Invoice[] | null>(null);
+  const [bills, setBills] = useState<Bill[] | null>(null);
+  const [tickets, setTickets] = useState<AdminTicket[] | null>(null);
+  const [tabLoading, setTabLoading] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
+
+  // Initial load: profile + overview
+  useEffect(() => {
+    if (!me || !customerId) return;
+    const token = getAccessToken();
+    if (!token) return;
+
+    let cancelled = false;
+    Promise.all([
+      getAdminCustomer(token, customerId),
+      getAdminCustomerOverview(token, customerId),
+    ])
+      .then(([p, o]) => {
+        if (cancelled) return;
+        setProfile(p);
+        setOverview(o);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setInitError("مشتری یافت نشد.");
+        } else if (err instanceof ApiError && err.status === 401) {
+          router.replace("/login");
+        } else {
+          setInitError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+        }
+      })
+      .finally(() => { if (!cancelled) setInitLoading(false); });
+
+    return () => { cancelled = true; };
+  }, [me, customerId, router]);
+
+  // Lazy-load tab data when tab becomes active for the first time
+  useEffect(() => {
+    if (!me || !customerId || loadedTabs.has(activeTab) || activeTab === "profile") return;
+    const token = getAccessToken();
+    if (!token) return;
+
+    setTabLoading(true);
+    setTabError(null);
+
+    const loaders: Record<string, Promise<unknown>> = {
+      consumption: getAdminCustomerConsumption(token, customerId, 6),
+      orders:       getAdminCustomerOrders(token, customerId),
+      wallet:       Promise.all([
+        getAdminCustomerWallet(token, customerId),
+        getAdminCustomerWalletTransactions(token, customerId),
+      ]),
+      transactions: getAdminCustomerTransactions(token, customerId),
+      invoices:     getAdminCustomerInvoices(token, customerId),
+      bills:        getAdminCustomerBills(token, customerId),
+      tickets:      getAdminCustomerTickets(token, customerId),
+    };
+
+    if (!loaders[activeTab]) return;
+
+    let cancelled = false;
+    loaders[activeTab]
+      .then((data) => {
+        if (cancelled) return;
+        if (activeTab === "consumption") setConsumption(data as ConsumptionHistoryPoint[]);
+        else if (activeTab === "orders")       setOrders(data as Order[]);
+        else if (activeTab === "wallet") {
+          const [w, wt] = data as [Wallet, WalletTransaction[]];
+          setWallet(w); setWalletTxns(wt);
+        }
+        else if (activeTab === "transactions") setTransactions(data as PaymentTransaction[]);
+        else if (activeTab === "invoices")     setInvoices(data as Invoice[]);
+        else if (activeTab === "bills")        setBills(data as Bill[]);
+        else if (activeTab === "tickets")      setTickets(data as AdminTicket[]);
+        setLoadedTabs((prev) => new Set(prev).add(activeTab));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setTabError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+      })
+      .finally(() => { if (!cancelled) setTabLoading(false); });
+
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, me, customerId]);
+
+  if (guardLoading || initLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <p className="text-body text-ink-500">در حال بارگذاری...</p>
+      </main>
+    );
+  }
+  if (guardError || !me) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <p className="text-body text-danger">{guardError ?? "خطای دسترسی."}</p>
+      </main>
+    );
+  }
+  if (initError || !profile) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4">
+        <p className="text-body text-danger">{initError ?? "خطای نامشخص."}</p>
+        <Button variant="outline" onClick={() => router.push("/admin/customers")}>
+          بازگشت به مشتریان
+        </Button>
+      </main>
+    );
+  }
+
+  const customerName = profile.full_name || profile.username || profile.phone_number;
+  const consumptionChartData = (consumption ?? []).map((pt) => ({
+    period: formatMonthShort(pt.period),
+    "کم‌مصرف": Number(pt.off_peak_kwh),
+    "میان‌مصرف": Number(pt.mid_peak_kwh),
+    "پرمصرف": Number(pt.peak_kwh),
+  }));
+
+  return (
+    <AdminShell
+      me={me}
+      breadcrumb={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/customers")}
+            className="flex items-center gap-1 text-ink-500 transition-colors hover:text-ink-900"
+          >
+            <ArrowRight size={16} />
+            پرونده مشتریان
+          </button>
+          <span className="text-ink-300">/</span>
+          <span className="text-ink-900">{customerName}</span>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-6">
+
+        {/* Header */}
+        <Card>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-heading-2 text-ink-900">{customerName}</h1>
+              {profile.company_name && (
+                <p className="text-body text-ink-500">{profile.company_name}</p>
+              )}
+              <p className="text-body-sm text-ink-500" dir="ltr">{profile.phone_number}</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Badge variant={profile.is_active ? "success" : "danger"}>
+                {profile.is_active ? "حساب فعال" : "حساب غیرفعال"}
+              </Badge>
+              <Badge variant="neutral">مشتری</Badge>
+            </div>
+          </div>
+          <p className="mt-3 text-caption text-ink-500">
+            عضویت از {formatDate(profile.created_at)}
+          </p>
+        </Card>
+
+        {/* KPI Overview */}
+        {overview && (
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <KpiCard icon={<WalletIcon size={20} />} label="موجودی کیف پول" value={formatToman(overview.wallet_balance)} />
+            <KpiCard icon={<TicketIcon size={20} />} label="تیکت‌های باز" value={formatNumber(overview.open_ticket_count)} />
+            <KpiCard icon={<PiggyBank size={20} />} label="صرفه‌جویی این ماه" value={formatToman(overview.monthly_savings)} />
+            <KpiCard icon={<TrendingUp size={20} />} label="صرفه‌جویی کل" value={formatToman(overview.cumulative_savings)} />
+          </div>
+        )}
+
+        {/* Tabs */}
+        <Tabs items={TABS} value={activeTab} onChange={setActiveTab} />
+
+        {/* Tab content */}
+        <Card className="min-h-[200px]">
+          {tabLoading && <LoadingState />}
+          {!tabLoading && tabError && <ErrorState msg={tabError} />}
+
+          {/* Profile */}
+          {activeTab === "profile" && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {[
+                ["نام و نام خانوادگی", profile.full_name ?? "—"],
+                ["نام کاربری", profile.username ? `@${profile.username}` : "—"],
+                ["شماره تماس", profile.phone_number],
+                ["نام شرکت", profile.company_name ?? "—"],
+                ["کد ملی / شناسه ثبت", profile.national_id_or_reg ?? "—"],
+                ["تاریخ ثبت‌نام", formatDate(profile.created_at)],
+                ["آخرین به‌روزرسانی", formatDateTime(profile.updated_at)],
+              ].map(([label, value]) => (
+                <div key={label} className="flex flex-col gap-1">
+                  <span className="text-caption text-ink-500">{label}</span>
+                  <span className="text-body-sm text-ink-900">{value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Consumption */}
+          {activeTab === "consumption" && !tabLoading && !tabError && (
+            consumption && consumption.length > 0 ? (
+              <div className="flex flex-col gap-4">
+                <CardHeader title="روند مصرف برق (۶ ماه اخیر)" className="mb-0" />
+                <ResponsiveContainer width="100%" height={260}>
+                  <BarChart data={consumptionChartData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E7E3F5" />
+                    <XAxis dataKey="period" tick={{ fontSize: 11, fill: "#78708F" }} />
+                    <YAxis tick={{ fontSize: 11, fill: "#78708F" }} tickFormatter={(v) => formatNumber(v)} />
+                    <Tooltip formatter={(v) => [`${formatNumber(Number(v ?? 0))} kWh`]} />
+                    <Bar dataKey="کم‌مصرف" fill="#3B9CF0" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="میان‌مصرف" fill="#A480F5" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="پرمصرف" fill="#7C3AED" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <EmptyState msg="داده مصرفی برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Orders */}
+          {activeTab === "orders" && !tabLoading && !tabError && (
+            orders && orders.length > 0 ? (
+              <div className="overflow-x-auto -m-6">
+                <table className="w-full text-right">
+                  <thead className="border-b border-border bg-background">
+                    <tr className="text-caption text-ink-500">
+                      <th className="px-6 py-3 font-medium">دوره</th>
+                      <th className="px-6 py-3 font-medium">مصرف (kWh)</th>
+                      <th className="px-6 py-3 font-medium">مبلغ</th>
+                      <th className="px-6 py-3 font-medium">وضعیت</th>
+                      <th className="px-6 py-3 font-medium">تاریخ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {orders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="px-6 py-3 text-body-sm text-ink-700">
+                          {formatDate(o.period_start)} — {formatDate(o.period_end)}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-700">
+                          {formatNumber(Number(o.off_peak_kwh) + Number(o.mid_peak_kwh) + Number(o.peak_kwh))}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm font-medium text-ink-900">
+                          {formatToman(o.total_price)}
+                        </td>
+                        <td className="px-6 py-3">
+                          <Badge variant={ORDER_STATUS_BADGE[o.status]}>{ORDER_STATUS_LABEL[o.status]}</Badge>
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(o.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState msg="هنوز خریدی برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Wallet */}
+          {activeTab === "wallet" && !tabLoading && !tabError && (
+            <div className="flex flex-col gap-6">
+              {wallet && (
+                <div className="flex items-center gap-4 rounded-xl bg-primary-light p-4">
+                  <WalletIcon size={24} className="text-primary-dark" />
+                  <div>
+                    <p className="text-caption text-ink-500">موجودی فعلی</p>
+                    <p className="text-heading-2 text-ink-900">{formatToman(wallet.balance)}</p>
+                  </div>
+                </div>
+              )}
+              {walletTxns && walletTxns.length > 0 ? (
+                <div className="overflow-x-auto -mx-6">
+                  <table className="w-full text-right">
+                    <thead className="border-b border-border bg-background">
+                      <tr className="text-caption text-ink-500">
+                        <th className="px-6 py-3 font-medium">نوع</th>
+                        <th className="px-6 py-3 font-medium">مبلغ</th>
+                        <th className="px-6 py-3 font-medium">وضعیت</th>
+                        <th className="px-6 py-3 font-medium">تاریخ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {walletTxns.map((t) => (
+                        <tr key={t.id}>
+                          <td className="px-6 py-3 text-body-sm text-ink-700">{WALLET_TYPE_LABEL[t.type] ?? t.type}</td>
+                          <td className="px-6 py-3 text-body-sm font-medium text-ink-900">{formatToman(t.amount)}</td>
+                          <td className="px-6 py-3">
+                            <Badge variant={WALLET_STATUS_BADGE[t.status] ?? "neutral"}>{t.status}</Badge>
+                          </td>
+                          <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(t.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <EmptyState msg="تراکنشی در کیف پول ثبت نشده است." />}
+            </div>
+          )}
+
+          {/* Transactions */}
+          {activeTab === "transactions" && !tabLoading && !tabError && (
+            transactions && transactions.length > 0 ? (
+              <div className="overflow-x-auto -m-6">
+                <table className="w-full text-right">
+                  <thead className="border-b border-border bg-background">
+                    <tr className="text-caption text-ink-500">
+                      <th className="px-6 py-3 font-medium">نوع</th>
+                      <th className="px-6 py-3 font-medium">مبلغ</th>
+                      <th className="px-6 py-3 font-medium">درگاه</th>
+                      <th className="px-6 py-3 font-medium">وضعیت</th>
+                      <th className="px-6 py-3 font-medium">تاریخ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {transactions.map((t) => (
+                      <tr key={t.id}>
+                        <td className="px-6 py-3 text-body-sm text-ink-700">
+                          {t.related_type === "wallet_topup" ? "واریز کیف پول" : "خرید برق"}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm font-medium text-ink-900">{formatToman(t.amount)}</td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{t.gateway}</td>
+                        <td className="px-6 py-3">
+                          <Badge variant={TRANSACTION_STATUS_BADGE[t.status] ?? "neutral"}>
+                            {TRANSACTION_STATUS_LABEL[t.status] ?? t.status}
+                          </Badge>
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(t.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState msg="تراکنشی برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Invoices */}
+          {activeTab === "invoices" && !tabLoading && !tabError && (
+            invoices && invoices.length > 0 ? (
+              <div className="overflow-x-auto -m-6">
+                <table className="w-full text-right">
+                  <thead className="border-b border-border bg-background">
+                    <tr className="text-caption text-ink-500">
+                      <th className="px-6 py-3 font-medium">شماره</th>
+                      <th className="px-6 py-3 font-medium">نوع</th>
+                      <th className="px-6 py-3 font-medium">مبلغ</th>
+                      <th className="px-6 py-3 font-medium">وضعیت</th>
+                      <th className="px-6 py-3 font-medium hidden sm:table-cell">اعتبار تا</th>
+                      <th className="px-6 py-3 font-medium">تاریخ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {invoices.map((inv) => (
+                      <tr key={inv.id}>
+                        <td className="px-6 py-3 text-body-sm font-mono text-ink-700">{inv.number}</td>
+                        <td className="px-6 py-3 text-body-sm text-ink-700">
+                          {INVOICE_TYPE_LABEL[inv.type] ?? inv.type}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm font-medium text-ink-900">{formatToman(inv.amount)}</td>
+                        <td className="px-6 py-3">
+                          <Badge variant={INVOICE_STATUS_BADGE[inv.status] ?? "neutral"}>{inv.status}</Badge>
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500 hidden sm:table-cell">
+                          {inv.valid_until ? formatDate(inv.valid_until) : "—"}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(inv.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState msg="فاکتوری برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Bills */}
+          {activeTab === "bills" && !tabLoading && !tabError && (
+            bills && bills.length > 0 ? (
+              <div className="overflow-x-auto -m-6">
+                <table className="w-full text-right">
+                  <thead className="border-b border-border bg-background">
+                    <tr className="text-caption text-ink-500">
+                      <th className="px-6 py-3 font-medium">عنوان</th>
+                      <th className="px-6 py-3 font-medium">شناسه اشتراک</th>
+                      <th className="px-6 py-3 font-medium hidden sm:table-cell">شماره کنتور</th>
+                      <th className="px-6 py-3 font-medium">وضعیت</th>
+                      <th className="px-6 py-3 font-medium">تاریخ ثبت</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {bills.map((b) => (
+                      <tr key={b.id}>
+                        <td className="px-6 py-3 text-body-sm font-medium text-ink-900">{b.label}</td>
+                        <td className="px-6 py-3 text-body-sm text-ink-700 font-mono">{b.subscription_id}</td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500 hidden sm:table-cell">
+                          {b.meter_number ?? "—"}
+                        </td>
+                        <td className="px-6 py-3">
+                          <Badge variant={b.is_active ? "success" : "neutral"}>
+                            {b.is_active ? "فعال" : "غیرفعال"}
+                          </Badge>
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{formatDate(b.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState msg="قبضی برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Tickets */}
+          {activeTab === "tickets" && !tabLoading && !tabError && (
+            tickets && tickets.length > 0 ? (
+              <div className="overflow-x-auto -m-6">
+                <table className="w-full text-right">
+                  <thead className="border-b border-border bg-background">
+                    <tr className="text-caption text-ink-500">
+                      <th className="px-6 py-3 font-medium">موضوع</th>
+                      <th className="px-6 py-3 font-medium">وضعیت</th>
+                      <th className="px-6 py-3 font-medium hidden sm:table-cell">اولویت</th>
+                      <th className="px-6 py-3 font-medium hidden lg:table-cell">دپارتمان تیکت</th>
+                      <th className="px-6 py-3 font-medium">تاریخ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {tickets.map((t) => (
+                      <tr key={t.id}>
+                        <td className="px-6 py-3 text-body-sm font-medium text-ink-900">{t.subject}</td>
+                        <td className="px-6 py-3">
+                          <Badge variant={TICKET_STATUS_BADGE[t.status] ?? "neutral"}>
+                            {TICKET_STATUS_LABEL[t.status] ?? t.status}
+                          </Badge>
+                        </td>
+                        <td className="px-6 py-3 hidden sm:table-cell">
+                          <Badge variant={t.priority === "urgent" ? "danger" : "neutral"}>
+                            {t.priority === "urgent" ? "فوری" : "عادی"}
+                          </Badge>
+                        </td>
+                        <td className="px-6 py-3 text-caption text-ink-500 hidden lg:table-cell">
+                          {t.department_id ? t.department_id.slice(0, 8) + "..." : "ارجاع نشده"}
+                        </td>
+                        <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(t.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <EmptyState msg="تیکتی برای این مشتری در دپارتمان شما ثبت نشده است." />
+          )}
+        </Card>
+      </div>
+    </AdminShell>
+  );
+}

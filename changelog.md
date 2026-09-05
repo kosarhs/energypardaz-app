@@ -740,6 +740,42 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-05 — Customer 360 Phase 3: Frontend — پرونده مشتریان در پنل ادمین
+
+**Requested**
+Complete the Customer 360 feature with a full frontend in the Admin Panel, accessible to `dept_admin` and `super_admin`.
+
+**Done**
+- `frontend/lib/roles.ts`: added `AdminPermission.customers` (`dept_admin` + `super_admin`).
+- `frontend/lib/navigation.tsx`: added "پرونده مشتریان" nav item (ClipboardList icon).
+- `frontend/lib/api.ts`: added `AdminCustomerSummary`, `AdminCustomerProfile`, `CustomerOverview` types; 11 new API functions reusing existing types (`Order`, `Wallet`, `WalletTransaction`, `PaymentTransaction`, `Invoice`, `Bill`, `AdminTicket`, `ConsumptionHistoryPoint`).
+- `frontend/app/admin/customers/page.tsx`: customer list with search, dept_admin scoped by backend, links to detail.
+- `frontend/app/admin/customers/[id]/page.tsx`: full Customer 360 detail page with:
+  - Header (name, company, phone, status, membership date)
+  - KPI cards (wallet balance, open tickets, monthly/cumulative savings) from KpiCard component
+  - 8-tab lazy-loaded layout: Profile | مصرف برق | خریدها | کیف پول | تراکنش‌ها | فاکتورها | قبض‌ها | تیکت‌ها
+  - Consumption bar chart using existing recharts dependency
+  - Loading / Empty / Error states for every tab
+  - Lazy loading: profile+overview on mount; each tab loaded on first open
+
+**Reused components/utilities:** `AdminShell`, `KpiCard`, `Tabs`, `Card`, `CardHeader`, `Badge`, `Button`, `Input`, `formatToman`, `formatNumber`, `formatDateTime`, `formatDate`, `formatMonthShort`, `useAdminGuard`, `recharts`.
+
+**How to verify**
+1. Log in as `dept_admin` → "پرونده مشتریان" appears in sidebar.
+2. List shows only customers with matching `User.department_id`.
+3. Clicking "پرونده" → detail page loads profile + KPIs.
+4. Clicking each tab lazy-loads that sub-resource.
+5. `super_admin` sees all customers.
+6. `support_agent` / `customer` cannot access `/admin/customers` (403 from backend, guard redirects).
+
+**Files / modules**
+- `frontend/lib/roles.ts`, `frontend/lib/navigation.tsx`, `frontend/lib/api.ts`
+- `frontend/app/admin/customers/page.tsx` (new)
+- `frontend/app/admin/customers/[id]/page.tsx` (new)
+- No backend changes, no migrations.
+
+---
+
 ## 2026-09-05 — Customer 360 Phase 2: full sub-resource API for dept_admin + super_admin
 
 **Requested**

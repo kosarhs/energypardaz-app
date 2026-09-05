@@ -84,6 +84,8 @@ export const AdminPermission = {
   settings: (role: UserRole) => role === "super_admin",
   /** `/admin/notifications/campaigns` - matches the backend's `CAMPAIGN_ADMIN_ROLES` (notifications/admin_router.py) exactly - spec §10 addendum. */
   notifications: (role: UserRole) => role === "dept_admin" || role === "super_admin",
+  /** `/admin/customers` - Customer 360; dept_admin sees own-department customers, super_admin sees all. */
+  customers: (role: UserRole) => role === "dept_admin" || role === "super_admin",
 } as const;
 
 export const ROLE_HOME_LABEL: Record<UserRole, string> = {
