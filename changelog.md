@@ -740,6 +740,34 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-05 — Customer 360 Phase 1b: switch to User.department_id ownership model
+
+**Requested**
+Phase 1 used Ticket.department_id to determine which customers belonged to which department. This excluded customers who had never opened a ticket. The correct model is `User.department_id` — the same FK used for staff assignment, now also used for customer ownership.
+
+**Done**
+- Added `DEPARTMENT_ELIGIBLE_ROLES` constant: `support_agent`, `dept_admin`, **and now `customer`**. `STAFF_ROLES_FOR_DEPARTMENT` (staff-only) is unchanged.
+- `PATCH /admin/users/{id}`: widened the `department_id` validation to allow `role=customer`. Error message updated.
+- `_get_customer_or_404()`: replaced Ticket JOIN with simple `customer.department_id == admin.department_id` comparison.
+- `list_customers()`: replaced JOIN+DISTINCT (ticket-based) with `WHERE users.department_id = :dept_id` (direct, O(1)).
+- `list_department_agents()`: added `User.role.in_(STAFF_ROLES_FOR_DEPARTMENT)` filter so customers with department_id never appear in agent lists.
+- Updated `test_customer360_endpoints.py` — rewrote all tests for the new architecture; added key test `test_customer_without_ticket_but_with_department_is_visible`.
+- Updated `test_admin_extended.py` — `test_cannot_assign_department_to_a_plain_customer` → `test_can_assign_department_to_a_customer_for_customer_360` (flipped: now expects 200).
+- No new models, no migrations needed — `users.department_id` column already exists.
+
+**How to verify**
+1. `super_admin` does `PATCH /admin/users/{customer_id}` with `{"department_id": "..."}` → 200.
+2. `dept_admin` calls `GET /admin/customers` → only customers whose `User.department_id` matches theirs.
+3. Customer with no tickets but with `department_id` set → visible to the correct dept_admin.
+4. `GET /admin/departments/{id}/agents` → customers not in the list.
+
+**Files / modules**
+- `backend/app/modules/admin/router.py` — 4 targeted changes
+- `backend/tests/test_customer360_endpoints.py` — full rewrite (14 tests)
+- `backend/tests/test_admin_extended.py` — 1 test updated
+
+---
+
 ## 2026-09-05 — Customer 360 Phase 1: backend foundation for dept_admin customer profiles
 
 **Requested**

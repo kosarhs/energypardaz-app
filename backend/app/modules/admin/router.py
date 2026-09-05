@@ -104,6 +104,11 @@ ADMIN_ROLES = (UserRole.dept_admin, UserRole.super_admin)
 # nor dept_admin can mutate departments - see per-endpoint role checks.
 STAFF_ROLES = (UserRole.support_agent, UserRole.dept_admin, UserRole.super_admin)
 STAFF_ROLES_FOR_DEPARTMENT = (UserRole.support_agent, UserRole.dept_admin)
+# Roles that may have department_id set on their User record:
+#   - support_agent / dept_admin: "works in this department" (staff assignment)
+#   - customer:                   "owned by this department" (Customer 360 ownership)
+# org_staff, org_approver, super_admin deliberately excluded.
+DEPARTMENT_ELIGIBLE_ROLES = (*STAFF_ROLES_FOR_DEPARTMENT, UserRole.customer)
 KNOWN_RATE_KEYS = {"rate_off_peak", "rate_mid_peak", "rate_peak"}
 
 
@@ -236,10 +241,10 @@ def update_user(
         new_department_id = payload.department_id
         if new_department_id is not None:
             resulting_role = payload.role if payload.role is not None else user.role
-            if resulting_role not in STAFF_ROLES_FOR_DEPARTMENT:
+            if resulting_role not in DEPARTMENT_ELIGIBLE_ROLES:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="department_id can only be set for support_agent or dept_admin users.",
+                    detail="department_id can only be set for support_agent, dept_admin, or customer users.",
                 )
             if db.get(Department, new_department_id) is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
@@ -272,9 +277,15 @@ def update_user(
 # ---------------------------------------------------------------------------
 # Customer 360 - GET /admin/customers[/{id}]
 # Accessible by dept_admin (own-department customers only) and super_admin.
-# A "customer of department X" is any User(role=customer) who has at least
-# one Ticket with Ticket.department_id == X.  There is no direct FK from
-# customers to departments, so the link is always computed via tickets.
+#
+# Customer ownership is determined by User.department_id (the same FK that
+# links staff to their department, now also used for customer ownership).
+# This is intentionally separate from Ticket.department_id, which only
+# records which department is handling a particular support ticket.
+#
+# A customer is assigned to a department by setting their User.department_id
+# via PATCH /admin/users/{id} (super_admin only).  Newly registered
+# customers always have department_id=NULL until explicitly assigned.
 # ---------------------------------------------------------------------------
 
 
@@ -287,7 +298,8 @@ def _get_customer_or_404(
     Returns a User(role=customer) the current admin may access, or 404.
 
     super_admin → any customer.
-    dept_admin  → only customers who have ≥1 ticket in their department.
+    dept_admin  → only customers whose User.department_id matches the
+                  admin's own department_id.
 
     404 is returned instead of 403 so callers cannot enumerate which
     customer IDs exist by probing with different admin tokens.
@@ -301,17 +313,11 @@ def _get_customer_or_404(
     if current_admin.role == UserRole.super_admin:
         return customer
 
-    # dept_admin: must have a department and the customer must have a ticket there.
+    # dept_admin: customer must be explicitly assigned to their department.
     if current_admin.department_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
 
-    in_dept = db.scalar(
-        select(Ticket.id).where(
-            Ticket.user_id == customer_id,
-            Ticket.department_id == current_admin.department_id,
-        ).limit(1)
-    )
-    if in_dept is None:
+    if customer.department_id != current_admin.department_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found.")
 
     return customer
@@ -331,23 +337,17 @@ def list_customers(
     Lists customers accessible to the current admin.
 
     - super_admin: all users with role=customer.
-    - dept_admin: only customers who have at least one ticket in the admin's
-      own department.  Uses DISTINCT so a customer with multiple tickets
-      appears only once.  If the admin has no department_id set, returns [].
+    - dept_admin: only customers whose User.department_id matches the
+      admin's own department.  Returns [] when the admin has no department.
     """
     if current_admin.role == UserRole.super_admin:
         stmt = select(User).where(User.role == UserRole.customer)
     else:
         if current_admin.department_id is None:
             return []
-        stmt = (
-            select(User)
-            .join(Ticket, Ticket.user_id == User.id)
-            .where(
-                User.role == UserRole.customer,
-                Ticket.department_id == current_admin.department_id,
-            )
-            .distinct()
+        stmt = select(User).where(
+            User.role == UserRole.customer,
+            User.department_id == current_admin.department_id,
         )
 
     if is_active is not None:
@@ -409,7 +409,16 @@ def list_department_agents(
 ) -> list[User]:
     if db.get(Department, department_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
-    stmt = select(User).where(User.department_id == department_id).order_by(User.full_name)
+    # Explicitly restrict to staff roles so customers (who now can also have
+    # department_id set for Customer 360 ownership) never appear in agent lists.
+    stmt = (
+        select(User)
+        .where(
+            User.department_id == department_id,
+            User.role.in_(STAFF_ROLES_FOR_DEPARTMENT),
+        )
+        .order_by(User.full_name)
+    )
     return list(db.scalars(stmt))
 
 

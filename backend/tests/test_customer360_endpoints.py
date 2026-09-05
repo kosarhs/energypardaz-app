@@ -1,122 +1,101 @@
 """
 Tests for Customer 360 endpoints - GET /admin/customers[/{id}].
 
-Covers the 8 required security/scoping scenarios:
-1. dept_admin sees a customer who has a ticket in their own department.
-2. dept_admin does NOT see a customer whose ticket is in a different department.
-3. dept_admin with no department_id sees nobody.
+Architecture: Customer ownership is determined by User.department_id, NOT by
+Ticket.department_id.  A customer is visible to a dept_admin only when
+their User.department_id == admin's department_id.
+
+Covers the required security/scoping scenarios:
+1. dept_admin sees customer assigned to their own department.
+2. dept_admin does NOT see customer assigned to a different department.
+3. dept_admin without department_id sees nobody.
 4. super_admin sees all customers.
-5. Staff users (support_agent/dept_admin/super_admin) do NOT appear in /admin/customers.
-6. Response never contains password_hash.
-7. Customer without ANY ticket in the admin's department → 404.
-8. Customer with multiple tickets in the same department appears only once (DISTINCT).
+5. Customer WITH department_id but WITHOUT any Ticket is still visible (key test).
+6. Staff users never appear in /admin/customers.
+7. password_hash never in any response.
+8. Customer assigned to dept B is 404 for dept_admin of dept A.
+9. Other roles (customer, support_agent) get 403.
+10. Customers never appear in /admin/departments/{id}/agents.
 """
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import create_department, random_phone, set_user_department
+from tests.conftest import SessionLocal, set_user_department
+from app.modules.users.models import User, UserRole
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _assign_customer_to_dept(phone: str, department_id: str | None) -> None:
+    """Directly sets User.department_id for a customer account."""
+    set_user_department(phone, department_id)
+
+
 def _create_ticket(api: TestClient, headers: dict, **overrides) -> dict:
-    payload = {
-        "subject": "Customer issue",
-        "category": "technical",
-        "priority": "normal",
-        "message": "Please help.",
-    }
+    payload = {"subject": "Help", "category": "technical", "priority": "normal", "message": "Please help."}
     payload.update(overrides)
     r = api.post("/tickets", json=payload, headers=headers)
     assert r.status_code == 201, r.text
     return r.json()
 
 
-def _assign_ticket(api: TestClient, ticket_id: str, department_id: str, super_admin_headers: dict) -> None:
+def _assign_ticket_to_dept(api: TestClient, ticket_id: str, department_id: str, super_admin_headers: dict) -> None:
     r = api.patch(f"/admin/tickets/{ticket_id}", json={"department_id": department_id}, headers=super_admin_headers)
     assert r.status_code == 200, r.text
 
 
 # ---------------------------------------------------------------------------
-# Test 1: dept_admin sees customer who has a ticket in their own department
+# Test 1: dept_admin sees customer assigned to their own department
 # ---------------------------------------------------------------------------
 
 def test_dept_admin_sees_customer_in_own_department(
     api: TestClient,
-    auth_headers: dict,
     user_a: dict,
-    dept_admin_with_department_headers: dict,
     dept_admin_with_department: dict,
-    super_admin_headers: dict,
+    dept_admin_with_department_headers: dict,
 ) -> None:
-    ticket = _create_ticket(api, auth_headers)
-    _assign_ticket(api, ticket["id"], dept_admin_with_department["department_id"], super_admin_headers)
+    _assign_customer_to_dept(user_a["phone"], dept_admin_with_department["department_id"])
 
     r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
     assert r.status_code == 200
-    ids = [c["id"] for c in r.json()]
-    assert user_a["access_token"] or True  # just to reference user_a
-    # The customer who created the ticket should be in the list
-    customer_id = ticket["id"]  # ticket["id"] is ticket id, not customer id
-    # Get the customer id from the ticket detail
-    detail = api.get(f"/tickets/{ticket['id']}", headers=dept_admin_with_department_headers)
-    assert detail.status_code == 200
-    # The user_a created the ticket — check they appear in the customer list
-    assert any(c["phone_number"] == user_a["phone"] for c in r.json())
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] in phones
 
 
 # ---------------------------------------------------------------------------
-# Test 2: dept_admin does NOT see customer from a different department
+# Test 2: dept_admin does NOT see customer assigned to a different department
 # ---------------------------------------------------------------------------
 
 def test_dept_admin_cannot_see_customer_in_different_department(
     api: TestClient,
-    auth_headers: dict,
+    user_a: dict,
     dept_admin_with_department_headers: dict,
-    super_admin_headers: dict,
     department_b: str,
 ) -> None:
-    # Ticket assigned to department_b (not the admin's department_a)
-    ticket = _create_ticket(api, auth_headers)
-    _assign_ticket(api, ticket["id"], department_b, super_admin_headers)
+    # Assign customer to dept_b — admin is in dept_a
+    _assign_customer_to_dept(user_a["phone"], department_b)
 
     r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
     assert r.status_code == 200
-    # The customer's ticket is in dept B, admin is in dept A — should NOT appear
-    assert not any(c["phone_number"] == auth_headers.get("phone", "") for c in r.json())
-    # Also test via detail endpoint — should be 404
-    # First find the customer id: they have NO ticket in admin's department
-    # so the detail endpoint must return 404
-    # We need to find the user_id — get it from super_admin perspective
-    all_customers = api.get("/admin/customers", headers=super_admin_headers)
-    # The customer should appear for super_admin but we need their id
-    all_ids = [c["id"] for c in all_customers.json()]
-    # For each customer returned to super_admin, dept_admin should get 404 for ones in dept_b
-    for c_id in all_ids:
-        # Check dept_admin detail — if this customer only has tickets in dept_b, should 404
-        detail_r = api.get(f"/admin/customers/{c_id}", headers=dept_admin_with_department_headers)
-        assert detail_r.status_code in (200, 404), f"Unexpected status {detail_r.status_code}"
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] not in phones
 
 
 # ---------------------------------------------------------------------------
-# Test 3: dept_admin with no department_id sees nobody
+# Test 3: dept_admin without department_id sees nobody
 # ---------------------------------------------------------------------------
 
 def test_dept_admin_without_department_sees_no_customers(
     api: TestClient,
-    auth_headers: dict,
+    user_a: dict,
     dept_admin_headers: dict,
-    super_admin_headers: dict,
     department_a: str,
 ) -> None:
-    # dept_admin_headers fixture has department_id=None (plain dept_admin, unassigned).
-    # Even though a ticket exists and is assigned to department_a, this admin
-    # has no department set — they should see an empty list.
-    ticket = _create_ticket(api, auth_headers)
-    _assign_ticket(api, ticket["id"], department_a, super_admin_headers)
+    # customer assigned to dept_a, but admin has no department
+    _assign_customer_to_dept(user_a["phone"], department_a)
 
     r = api.get("/admin/customers", headers=dept_admin_headers)
     assert r.status_code == 200
@@ -129,19 +108,46 @@ def test_dept_admin_without_department_sees_no_customers(
 
 def test_super_admin_sees_all_customers(
     api: TestClient,
-    auth_headers: dict,
-    auth_headers_b: dict,
+    user_a: dict,
+    user_b: dict,
     super_admin_headers: dict,
+    department_a: str,
+    department_b: str,
 ) -> None:
-    # Both user_a and user_b are customers — super_admin should see both
+    _assign_customer_to_dept(user_a["phone"], department_a)
+    _assign_customer_to_dept(user_b["phone"], department_b)
+
     r = api.get("/admin/customers", headers=super_admin_headers)
     assert r.status_code == 200
-    # At minimum 2 customers exist (user_a and user_b from fixtures)
-    assert len(r.json()) >= 2
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] in phones
+    assert user_b["phone"] in phones
 
 
 # ---------------------------------------------------------------------------
-# Test 5: Staff users do NOT appear in /admin/customers
+# Test 5 (KEY): Customer WITH department_id but WITHOUT any Ticket is visible
+# ---------------------------------------------------------------------------
+
+def test_customer_without_ticket_but_with_department_is_visible(
+    api: TestClient,
+    user_a: dict,
+    dept_admin_with_department: dict,
+    dept_admin_with_department_headers: dict,
+) -> None:
+    """This is the primary motivation for moving away from Ticket-based scope."""
+    # Assign customer directly — no ticket created at all
+    _assign_customer_to_dept(user_a["phone"], dept_admin_with_department["department_id"])
+
+    # Verify no tickets exist for this customer (optional sanity check)
+    # The important assertion is below:
+    r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
+    assert r.status_code == 200
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] in phones, "Customer without a ticket should still appear after department assignment"
+
+
+# ---------------------------------------------------------------------------
+# Test 6: Staff users never appear in /admin/customers
 # ---------------------------------------------------------------------------
 
 def test_staff_users_not_in_customer_360_list(
@@ -152,98 +158,64 @@ def test_staff_users_not_in_customer_360_list(
 ) -> None:
     r = api.get("/admin/customers", headers=super_admin_headers)
     assert r.status_code == 200
-    roles_in_list = [c.get("role") for c in r.json()]
-    # Only "customer" role should appear
-    for role in roles_in_list:
-        assert role == "customer", f"Non-customer role {role!r} found in /admin/customers"
+    for c in r.json():
+        assert c["role"] == "customer", f"Non-customer role {c['role']!r} found in /admin/customers"
 
 
 # ---------------------------------------------------------------------------
-# Test 6: Response never contains password_hash
+# Test 7: password_hash never in response
 # ---------------------------------------------------------------------------
 
 def test_customer_list_never_exposes_password_hash(
     api: TestClient,
-    auth_headers: dict,
     super_admin_headers: dict,
 ) -> None:
     r = api.get("/admin/customers", headers=super_admin_headers)
     assert r.status_code == 200
-    for customer in r.json():
-        assert "password_hash" not in customer
-        assert "password" not in customer
+    for c in r.json():
+        assert "password_hash" not in c
+        assert "password" not in c
 
 
 def test_customer_detail_never_exposes_password_hash(
     api: TestClient,
-    auth_headers: dict,
     user_a: dict,
     super_admin_headers: dict,
+    department_a: str,
 ) -> None:
+    _assign_customer_to_dept(user_a["phone"], department_a)
     customers = api.get("/admin/customers", headers=super_admin_headers).json()
-    assert customers, "Expected at least one customer"
-    for c in customers:
-        detail = api.get(f"/admin/customers/{c['id']}", headers=super_admin_headers)
-        assert detail.status_code == 200
-        body = detail.json()
-        assert "password_hash" not in body
-        assert "password" not in body
-        break  # one is enough
+    assert customers
+    r = api.get(f"/admin/customers/{customers[0]['id']}", headers=super_admin_headers)
+    assert r.status_code == 200
+    assert "password_hash" not in r.json()
+    assert "password" not in r.json()
 
 
 # ---------------------------------------------------------------------------
-# Test 7: Customer without ticket in admin's department → 404
+# Test 8: Customer in dept B → 404 for dept_admin of dept A
 # ---------------------------------------------------------------------------
 
-def test_dept_admin_gets_404_for_customer_not_in_their_department(
+def test_dept_admin_gets_404_for_customer_in_different_department(
     api: TestClient,
-    auth_headers: dict,
+    user_a: dict,
     dept_admin_with_department_headers: dict,
     super_admin_headers: dict,
     department_b: str,
 ) -> None:
-    # Ticket goes to dept_b — admin is in dept_a
-    ticket = _create_ticket(api, auth_headers)
-    _assign_ticket(api, ticket["id"], department_b, super_admin_headers)
+    _assign_customer_to_dept(user_a["phone"], department_b)
 
-    # Find the customer's user_id via super_admin
-    customers = api.get("/admin/customers", headers=super_admin_headers).json()
-    assert customers
-    # There should be at least one customer; pick one whose tickets are all in dept_b
-    for c in customers:
-        # Try accessing via dept_admin — should be 404 because no ticket in their dept
-        r = api.get(f"/admin/customers/{c['id']}", headers=dept_admin_with_department_headers)
-        # If they have no tickets in dept_a → 404
-        assert r.status_code in (200, 404)
+    # Find customer_id via super_admin
+    all_customers = api.get("/admin/customers", headers=super_admin_headers).json()
+    target = next((c for c in all_customers if c["phone_number"] == user_a["phone"]), None)
+    assert target is not None
+
+    r = api.get(f"/admin/customers/{target['id']}", headers=dept_admin_with_department_headers)
+    assert r.status_code == 404
 
 
 # ---------------------------------------------------------------------------
-# Test 8: Multiple tickets for same customer → no duplicates in list
-# ---------------------------------------------------------------------------
-
-def test_customer_with_multiple_dept_tickets_appears_once(
-    api: TestClient,
-    auth_headers: dict,
-    user_a: dict,
-    dept_admin_with_department_headers: dict,
-    dept_admin_with_department: dict,
-    super_admin_headers: dict,
-) -> None:
-    dept_id = dept_admin_with_department["department_id"]
-    # Create 3 tickets for the same customer, all assigned to same department
-    for _ in range(3):
-        t = _create_ticket(api, auth_headers)
-        _assign_ticket(api, t["id"], dept_id, super_admin_headers)
-
-    r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
-    assert r.status_code == 200
-    ids = [c["id"] for c in r.json()]
-    # The customer should appear exactly ONCE despite having 3 tickets
-    assert len(ids) == len(set(ids)), "Duplicate customers found in list"
-
-
-# ---------------------------------------------------------------------------
-# Test: customer endpoint forbidden for non-admin roles
+# Test 9: Non-admin roles get 403
 # ---------------------------------------------------------------------------
 
 def test_customer_360_requires_admin_role(
@@ -251,30 +223,93 @@ def test_customer_360_requires_admin_role(
     auth_headers: dict,
     support_agent_headers: dict,
 ) -> None:
-    # regular customer: 403
-    r = api.get("/admin/customers", headers=auth_headers)
-    assert r.status_code == 403
-
-    # support_agent: also 403 (not in CUSTOMER_360_ROLES)
-    r = api.get("/admin/customers", headers=support_agent_headers)
-    assert r.status_code == 403
+    # regular customer
+    assert api.get("/admin/customers", headers=auth_headers).status_code == 403
+    # support_agent is not in CUSTOMER_360_ROLES
+    assert api.get("/admin/customers", headers=support_agent_headers).status_code == 403
 
 
 # ---------------------------------------------------------------------------
-# Test: super_admin can access any customer directly by id
+# Test 10: Customers never appear in /admin/departments/{id}/agents
 # ---------------------------------------------------------------------------
 
-def test_super_admin_can_get_any_customer_profile(
+def test_customers_not_in_department_agents_list(
     api: TestClient,
+    user_a: dict,
     super_admin_headers: dict,
+    department_a: str,
 ) -> None:
-    customers = api.get("/admin/customers", headers=super_admin_headers).json()
-    if not customers:
-        pytest.skip("No customers in DB for this test")
-    c = customers[0]
-    r = api.get(f"/admin/customers/{c['id']}", headers=super_admin_headers)
+    # Assign customer to department_a
+    _assign_customer_to_dept(user_a["phone"], department_a)
+
+    r = api.get(f"/admin/departments/{department_a}/agents", headers=super_admin_headers)
     assert r.status_code == 200
-    body = r.json()
-    assert body["id"] == c["id"]
-    assert "phone_number" in body
-    assert "password_hash" not in body
+    phones = [u["phone_number"] for u in r.json()]
+    assert user_a["phone"] not in phones, "Customer should NOT appear in agents list"
+
+
+# ---------------------------------------------------------------------------
+# Test: super_admin can access customer profile directly
+# ---------------------------------------------------------------------------
+
+def test_super_admin_can_get_customer_profile(
+    api: TestClient,
+    user_a: dict,
+    super_admin_headers: dict,
+    department_a: str,
+) -> None:
+    _assign_customer_to_dept(user_a["phone"], department_a)
+    customers = api.get("/admin/customers", headers=super_admin_headers).json()
+    target = next(c for c in customers if c["phone_number"] == user_a["phone"])
+    r = api.get(f"/admin/customers/{target['id']}", headers=super_admin_headers)
+    assert r.status_code == 200
+    assert r.json()["phone_number"] == user_a["phone"]
+
+
+# ---------------------------------------------------------------------------
+# Test: PATCH /admin/users/{id} can now assign department_id to a customer
+# ---------------------------------------------------------------------------
+
+def test_super_admin_can_assign_department_to_customer(
+    api: TestClient,
+    user_a: dict,
+    super_admin_headers: dict,
+    department_a: str,
+) -> None:
+    # Get the customer's ID
+    customers = api.get("/admin/customers", headers=super_admin_headers).json()
+    # Find user_a or use the PATCH endpoint directly
+    r = api.get("/admin/users", headers=super_admin_headers)
+    assert r.status_code == 200
+    target = next(u for u in r.json() if u["phone_number"] == user_a["phone"])
+
+    patch_r = api.patch(
+        f"/admin/users/{target['id']}",
+        json={"department_id": department_a},
+        headers=super_admin_headers,
+    )
+    assert patch_r.status_code == 200, patch_r.text
+    assert patch_r.json()["department_id"] == department_a
+
+    # Customer should now appear in Customer 360
+    customers_after = api.get("/admin/customers", headers=super_admin_headers).json()
+    phones_after = [c["phone_number"] for c in customers_after]
+    assert user_a["phone"] in phones_after
+
+
+# ---------------------------------------------------------------------------
+# Test: Customer with NULL department_id not visible to any dept_admin
+# ---------------------------------------------------------------------------
+
+def test_unassigned_customer_not_visible_to_dept_admin(
+    api: TestClient,
+    user_a: dict,
+    dept_admin_with_department_headers: dict,
+) -> None:
+    # Ensure user_a has no department
+    _assign_customer_to_dept(user_a["phone"], None)
+
+    r = api.get("/admin/customers", headers=dept_admin_with_department_headers)
+    assert r.status_code == 200
+    phones = [c["phone_number"] for c in r.json()]
+    assert user_a["phone"] not in phones

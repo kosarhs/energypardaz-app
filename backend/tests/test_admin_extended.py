@@ -86,14 +86,17 @@ def test_assign_agent_to_department_and_list_agents(
     assert any(a["id"] == agent_me["id"] for a in agents.json())
 
 
-def test_cannot_assign_department_to_a_plain_customer(
+def test_can_assign_department_to_a_customer_for_customer_360(
     api: TestClient, auth_headers: dict, super_admin_headers: dict
 ) -> None:
+    """Customer 360 architecture: customers CAN have department_id set
+    (it represents ownership by that department, not a staff assignment)."""
     me = api.get("/users/me", headers=auth_headers).json()
     dept_id = _any_department_id(api, super_admin_headers)
 
     r = api.patch(f"/admin/users/{me['id']}", json={"department_id": dept_id}, headers=super_admin_headers)
-    assert r.status_code == 422
+    assert r.status_code == 200
+    assert r.json()["department_id"] == dept_id
 
 
 def test_can_clear_agents_department_assignment(
