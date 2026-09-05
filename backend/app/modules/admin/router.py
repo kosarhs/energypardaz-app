@@ -69,6 +69,7 @@ from app.modules.admin.schemas import (
     AdminUserUpdateIn,
     AdminWalletWithdrawalOut,
     AuditLogOut,
+    CustomerOverviewOut,
     CustomerProfileOut,
     CustomerSummaryOut,
     DepartmentCreateIn,
@@ -80,6 +81,22 @@ from app.modules.admin.schemas import (
     SupportReportOut,
     SystemSettingsOut,
 )
+from app.modules.bills.models import Bill
+from app.modules.bills.schemas import BillOut
+from app.modules.dashboard.schemas import ConsumptionHistoryPoint
+from app.modules.dashboard.service import (
+    get_consumption_history,
+    get_cumulative_savings,
+    get_monthly_savings,
+    get_open_ticket_count,
+    get_wallet_balance,
+)
+from app.modules.invoices.models import Invoice
+from app.modules.invoices.schemas import InvoiceOut
+from app.modules.purchase.models import Order
+from app.modules.purchase.schemas import OrderOut
+from app.modules.wallet.schemas import WalletOut, WalletTransactionOut
+from app.modules.wallet.service import get_or_create_wallet
 from app.modules.departments.models import Department
 from app.modules.notifications.models import NotificationChannel
 from app.modules.notifications.service import send_notification
@@ -379,6 +396,154 @@ def get_customer(
     super_admin: unrestricted.
     """
     return _get_customer_or_404(db, customer_id, current_admin)
+
+
+@router.get("/customers/{customer_id}/overview", response_model=CustomerOverviewOut)
+def get_customer_overview(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> CustomerOverviewOut:
+    """KPI summary reusing dashboard/service functions."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return CustomerOverviewOut(
+        wallet_balance=get_wallet_balance(db, customer_id),
+        open_ticket_count=get_open_ticket_count(db, customer_id),
+        monthly_savings=get_monthly_savings(db, customer_id),
+        cumulative_savings=get_cumulative_savings(db, customer_id),
+    )
+
+
+@router.get("/customers/{customer_id}/orders", response_model=list[OrderOut])
+def list_customer_orders(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Order]:
+    """All orders belonging to this customer. Reuses the existing OrderOut schema."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return list(
+        db.scalars(
+            select(Order).where(Order.user_id == customer_id).order_by(Order.created_at.desc())
+        )
+    )
+
+
+@router.get("/customers/{customer_id}/consumption", response_model=list[ConsumptionHistoryPoint])
+def get_customer_consumption(
+    customer_id: uuid.UUID,
+    months: int = Query(default=6, ge=1, le=24, description="Trailing calendar months to include."),
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[ConsumptionHistoryPoint]:
+    """Electricity consumption history, reusing dashboard/service.get_consumption_history."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return get_consumption_history(db, customer_id, months)
+
+
+@router.get("/customers/{customer_id}/wallet", response_model=WalletOut)
+def get_customer_wallet(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> Wallet:
+    """Wallet balance for the customer.
+    Creates a zero-balance wallet on first access (idempotent) so the
+    endpoint always returns 200 — a customer with no deposits is still a
+    customer with a wallet, just an empty one."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return get_or_create_wallet(db, customer_id)
+
+
+@router.get("/customers/{customer_id}/wallet/transactions", response_model=list[WalletTransactionOut])
+def list_customer_wallet_transactions(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[WalletTransaction]:
+    """Wallet transaction history for the customer."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    wallet = db.scalar(select(Wallet).where(Wallet.user_id == customer_id))
+    if wallet is None:
+        return []
+    return list(
+        db.scalars(
+            select(WalletTransaction)
+            .where(WalletTransaction.wallet_id == wallet.id)
+            .order_by(WalletTransaction.created_at.desc())
+        )
+    )
+
+
+@router.get("/customers/{customer_id}/transactions", response_model=list[AdminPaymentTransactionOut])
+def list_customer_transactions(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[PaymentTransaction]:
+    """Gateway payment transactions for the customer. Reuses AdminPaymentTransactionOut."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return list(
+        db.scalars(
+            select(PaymentTransaction)
+            .where(PaymentTransaction.user_id == customer_id)
+            .order_by(PaymentTransaction.created_at.desc())
+        )
+    )
+
+
+@router.get("/customers/{customer_id}/invoices", response_model=list[InvoiceOut])
+def list_customer_invoices(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Invoice]:
+    """Invoices (proforma and final) for the customer. Reuses InvoiceOut."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return list(
+        db.scalars(
+            select(Invoice).where(Invoice.user_id == customer_id).order_by(Invoice.created_at.desc())
+        )
+    )
+
+
+@router.get("/customers/{customer_id}/bills", response_model=list[BillOut])
+def list_customer_bills(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Bill]:
+    """Saved electricity subscriptions (bills) for the customer. Reuses BillOut."""
+    _get_customer_or_404(db, customer_id, current_admin)
+    return list(
+        db.scalars(
+            select(Bill).where(Bill.user_id == customer_id).order_by(Bill.created_at.desc())
+        )
+    )
+
+
+@router.get("/customers/{customer_id}/tickets", response_model=list[AdminTicketOut])
+def list_customer_tickets(
+    customer_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*CUSTOMER_360_ROLES)),
+    db: Session = Depends(get_db),
+) -> list[Ticket]:
+    """
+    Support tickets for the customer.
+
+    Ticket scoping rule (independent of customer ownership):
+    - super_admin: all tickets owned by this customer.
+    - dept_admin: only tickets whose Ticket.department_id matches the admin's
+      own department. A ticket reassigned to a different department is NOT
+      visible to the original dept_admin, even if the customer still belongs
+      to them.
+    """
+    _get_customer_or_404(db, customer_id, current_admin)
+    stmt = select(Ticket).where(Ticket.user_id == customer_id)
+    if current_admin.role != UserRole.super_admin:
+        stmt = stmt.where(Ticket.department_id == current_admin.department_id)
+    stmt = stmt.order_by(Ticket.created_at.desc())
+    return list(db.scalars(stmt))
 
 
 # ---------------------------------------------------------------------------

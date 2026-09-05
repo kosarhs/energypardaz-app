@@ -740,6 +740,42 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-05 — Customer 360 Phase 2: full sub-resource API for dept_admin + super_admin
+
+**Requested**
+Complete the Customer 360 backend with endpoints for every customer sub-resource: overview KPIs, orders, consumption, wallet, transactions, invoices, bills, and tickets — all scoped by department.
+
+**Done (new endpoints, all under `/admin/customers/{id}/`):**
+
+| Endpoint | Reuses |
+|---|---|
+| `GET overview` | `dashboard/service.py` functions (savings, balance, ticket count) |
+| `GET orders` | `OrderOut` schema |
+| `GET consumption?months=N` | `get_consumption_history()` from dashboard service |
+| `GET wallet` | `WalletOut`; creates zero-balance wallet on first access (idempotent) |
+| `GET wallet/transactions` | `WalletTransactionOut` |
+| `GET transactions` | `AdminPaymentTransactionOut` |
+| `GET invoices` | `InvoiceOut` |
+| `GET bills` | `BillOut` |
+| `GET tickets` | `AdminTicketOut`; dept_admin: only tickets in their dept; super_admin: all |
+
+All endpoints share `_get_customer_or_404()` for authorization (404 for wrong dept, 403 for disallowed roles).
+
+Ticket scoping is independent of customer ownership: `dept_admin` only sees tickets whose `Ticket.department_id` matches theirs, even if the customer belongs to them via `User.department_id`.
+
+New schemas: `CustomerOverviewOut` (in `admin/schemas.py`); `CustomerProfileOut` now includes `department_id`.
+
+No new models, no migrations.
+
+**Tests:** 17 new tests in `test_customer360_phase2.py` covering auth matrix, data isolation, ticket scoping, no-sensitive-data checks, and KPI/consumption response shape.
+
+**Files / modules**
+- `backend/app/modules/admin/router.py` — 9 new endpoints + imports
+- `backend/app/modules/admin/schemas.py` — `CustomerOverviewOut`, `department_id` in `CustomerProfileOut`
+- `backend/tests/test_customer360_phase2.py` — 17 new tests
+
+---
+
 ## 2026-09-05 — Customer 360 Phase 1b: switch to User.department_id ownership model
 
 **Requested**

@@ -71,10 +71,21 @@ class CustomerProfileOut(BaseModel):
     company_name: str | None
     national_id_or_reg: str | None
     role: UserRole
+    department_id: UUID | None
     is_active: bool
     marketing_opt_in: bool
     created_at: datetime
     updated_at: datetime
+
+
+class CustomerOverviewOut(BaseModel):
+    """KPI summary for GET /admin/customers/{id}/overview.
+    All numbers come from dashboard/service.py — nothing invented here."""
+
+    wallet_balance: Decimal
+    open_ticket_count: int
+    monthly_savings: Decimal
+    cumulative_savings: Decimal
 
 
 class AdminUserUpdateIn(BaseModel):
