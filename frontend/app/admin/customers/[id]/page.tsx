@@ -31,6 +31,7 @@ import {
   type Bill,
   type ConsumptionHistoryPoint,
   type CustomerOverview,
+  type Department,
   type Invoice,
   type Order,
   type PaymentTransaction,
@@ -47,6 +48,8 @@ import {
   getAdminCustomerTransactions,
   getAdminCustomerWallet,
   getAdminCustomerWalletTransactions,
+  getDepartments,
+  updateAdminUser,
 } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
@@ -112,8 +115,16 @@ export default function CustomerDetailPage() {
 
   const [profile, setProfile] = useState<AdminCustomerProfile | null>(null);
   const [overview, setOverview] = useState<CustomerOverview | null>(null);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [initLoading, setInitLoading] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
+
+  // Department assignment (super_admin only)
+  const [assigningDept, setAssigningDept] = useState(false);
+  const [selectedDeptId, setSelectedDeptId] = useState<string>("");
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignError, setAssignError] = useState<string | null>(null);
+  const [assignSuccess, setAssignSuccess] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState("profile");
   const [loadedTabs, setLoadedTabs] = useState<Set<string>>(new Set());
@@ -140,11 +151,14 @@ export default function CustomerDetailPage() {
     Promise.all([
       getAdminCustomer(token, customerId),
       getAdminCustomerOverview(token, customerId),
+      getDepartments(token),
     ])
-      .then(([p, o]) => {
+      .then(([p, o, depts]) => {
         if (cancelled) return;
         setProfile(p);
         setOverview(o);
+        setDepartments(depts);
+        setSelectedDeptId(p.department_id ?? "");
       })
       .catch((err) => {
         if (cancelled) return;
@@ -237,6 +251,40 @@ export default function CustomerDetailPage() {
   }
 
   const customerName = profile.full_name || profile.username || profile.phone_number;
+
+  // Map department id → name for display
+  const deptNameMap: Record<string, string> = Object.fromEntries(
+    departments.map((d) => [d.id, d.name])
+  );
+  const deptName = (id: string | null | undefined) =>
+    id ? (deptNameMap[id] ?? id.slice(0, 8) + "…") : "ارجاع نشده";
+
+  // Department assignment handler (super_admin only, uses existing PATCH /admin/users/{id})
+  async function handleAssignDepartment() {
+    const token = getAccessToken();
+    if (!token || !profile) return;
+    setAssignLoading(true);
+    setAssignError(null);
+    setAssignSuccess(null);
+    try {
+      const updated = await updateAdminUser(token, profile.id, {
+        department_id: selectedDeptId || null,
+      });
+      setProfile((prev) => prev ? { ...prev, department_id: updated.department_id } : prev);
+      setAssigningDept(false);
+      setAssignSuccess(
+        selectedDeptId
+          ? `مشتری به دپارتمان «${deptNameMap[selectedDeptId] ?? selectedDeptId}» اختصاص داده شد.`
+          : "اختصاص دپارتمان برای مشتری حذف شد."
+      );
+      setTimeout(() => setAssignSuccess(null), 4000);
+    } catch (err) {
+      setAssignError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    } finally {
+      setAssignLoading(false);
+    }
+  }
+
   const consumptionChartData = (consumption ?? []).map((pt) => ({
     period: formatMonthShort(pt.period),
     "کم‌مصرف": Number(pt.off_peak_kwh),
@@ -273,6 +321,9 @@ export default function CustomerDetailPage() {
                 <p className="text-body text-ink-500">{profile.company_name}</p>
               )}
               <p className="text-body-sm text-ink-500" dir="ltr">{profile.phone_number}</p>
+              <p className="text-caption text-ink-500">
+                دپارتمان مشتری: <span className="font-medium text-ink-700">{deptName(profile.department_id)}</span>
+              </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Badge variant={profile.is_active ? "success" : "danger"}>
@@ -284,6 +335,9 @@ export default function CustomerDetailPage() {
           <p className="mt-3 text-caption text-ink-500">
             عضویت از {formatDate(profile.created_at)}
           </p>
+          {assignSuccess && (
+            <p className="mt-2 text-body-sm text-success">{assignSuccess}</p>
+          )}
         </Card>
 
         {/* KPI Overview */}
@@ -306,21 +360,80 @@ export default function CustomerDetailPage() {
 
           {/* Profile */}
           {activeTab === "profile" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {[
-                ["نام و نام خانوادگی", profile.full_name ?? "—"],
-                ["نام کاربری", profile.username ? `@${profile.username}` : "—"],
-                ["شماره تماس", profile.phone_number],
-                ["نام شرکت", profile.company_name ?? "—"],
-                ["کد ملی / شناسه ثبت", profile.national_id_or_reg ?? "—"],
-                ["تاریخ ثبت‌نام", formatDate(profile.created_at)],
-                ["آخرین به‌روزرسانی", formatDateTime(profile.updated_at)],
-              ].map(([label, value]) => (
-                <div key={label} className="flex flex-col gap-1">
-                  <span className="text-caption text-ink-500">{label}</span>
-                  <span className="text-body-sm text-ink-900">{value}</span>
+            <div className="flex flex-col gap-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {[
+                  ["نام و نام خانوادگی", profile.full_name ?? "—"],
+                  ["نام کاربری", profile.username ? `@${profile.username}` : "—"],
+                  ["شماره تماس", profile.phone_number],
+                  ["نام شرکت", profile.company_name ?? "—"],
+                  ["کد ملی / شناسه ثبت", profile.national_id_or_reg ?? "—"],
+                  ["دپارتمان مشتری", deptName(profile.department_id)],
+                  ["تاریخ ثبت‌نام", formatDate(profile.created_at)],
+                  ["آخرین به‌روزرسانی", formatDateTime(profile.updated_at)],
+                ].map(([label, value]) => (
+                  <div key={label} className="flex flex-col gap-1">
+                    <span className="text-caption text-ink-500">{label}</span>
+                    <span className="text-body-sm text-ink-900">{value}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Department assignment — super_admin only */}
+              {me.role === "super_admin" && (
+                <div className="border-t border-border pt-4">
+                  <p className="mb-3 text-body-sm font-medium text-ink-700">اختصاص دپارتمان</p>
+                  {!assigningDept ? (
+                    <div className="flex items-center gap-3">
+                      <span className="text-body-sm text-ink-700">
+                        {deptName(profile.department_id)}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => { setAssigningDept(true); setAssignError(null); }}
+                      >
+                        تغییر دپارتمان
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <select
+                        value={selectedDeptId}
+                        onChange={(e) => setSelectedDeptId(e.target.value)}
+                        className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                        disabled={assignLoading}
+                      >
+                        <option value="">بدون دپارتمان</option>
+                        {departments.map((d) => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                      {assignError && <p className="text-body-sm text-danger">{assignError}</p>}
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={assignLoading}
+                          onClick={handleAssignDepartment}
+                        >
+                          {assignLoading ? "در حال ذخیره..." : "ذخیره"}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={assignLoading}
+                          onClick={() => { setAssigningDept(false); setSelectedDeptId(profile.department_id ?? ""); }}
+                        >
+                          انصراف
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
           )}
 
@@ -562,7 +675,7 @@ export default function CustomerDetailPage() {
                           </Badge>
                         </td>
                         <td className="px-6 py-3 text-caption text-ink-500 hidden lg:table-cell">
-                          {t.department_id ? t.department_id.slice(0, 8) + "..." : "ارجاع نشده"}
+                          {deptName(t.department_id)}
                         </td>
                         <td className="px-6 py-3 text-body-sm text-ink-500">{formatDateTime(t.created_at)}</td>
                       </tr>

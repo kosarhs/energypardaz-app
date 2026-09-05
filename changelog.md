@@ -740,6 +740,28 @@ Removed the `redirectStaffAwayFromCustomerPage` call and its import from `fronte
 
 ---
 
+## 2026-09-05 — Customer 360 Phase 3b: department names + assignment UI
+
+**Requested**
+1. Show department name instead of raw UUID in Customer 360 ticket list.
+2. Add super_admin-only department assignment UI in the customer detail page.
+
+**Done**
+- `getAdminCustomer/[id]/page.tsx`: loads `getDepartments()` alongside profile + overview on mount; builds `deptNameMap: Record<id, name>` for O(1) lookup.
+- Ticket department column now shows the department name (or "ارجاع نشده" if unassigned) — ticket department and customer department remain visually distinct.
+- Customer's department displayed in the header subtitle AND in the profile tab field.
+- **Assignment UI (super_admin only)**: profile tab shows current department name + "تغییر دپارتمان" button (Pencil UX); opens a `<select>` dropdown with all departments + "بدون دپارتمان" option; calls `updateAdminUser(token, id, { department_id })` on save; updates local state + shows success/error message; dept_admin sees the current department name read-only only.
+- Backend enforcement unchanged: `PATCH /admin/users/{id}` is `super_admin` only.
+- Added 6 new backend tests in `test_customer360_phase2.py` (total: 23).
+
+**Tests: 23/23 PASSED. Build: ✓ Compiled successfully (27 pages). Regression: 89/90 (1 pre-existing).**
+
+**Files / modules**
+- `frontend/app/admin/customers/[id]/page.tsx` — department names + assignment UI
+- `backend/tests/test_customer360_phase2.py` — 6 new assignment tests
+
+---
+
 ## 2026-09-05 — Customer 360 Phase 3: Frontend — پرونده مشتریان در پنل ادمین
 
 **Requested**

@@ -368,3 +368,115 @@ def test_customer_profile_includes_department_id(
     body = r.json()
     assert body["department_id"] == dept_id
     assert "password_hash" not in body
+
+
+# ---------------------------------------------------------------------------
+# Department assignment via PATCH /admin/users/{id}
+# ---------------------------------------------------------------------------
+
+def _get_user_id(api: TestClient, phone: str, super_admin_headers: dict) -> str:
+    users = api.get("/admin/users", headers=super_admin_headers).json()
+    return next(u["id"] for u in users if u["phone_number"] == phone)
+
+
+def test_super_admin_can_assign_department_to_customer(
+    api: TestClient,
+    user_a: dict,
+    super_admin_headers: dict,
+    department_a: str,
+) -> None:
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    r = api.patch(f"/admin/users/{uid}", json={"department_id": department_a}, headers=super_admin_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["department_id"] == department_a
+
+
+def test_super_admin_can_change_customer_department(
+    api: TestClient,
+    user_a: dict,
+    super_admin_headers: dict,
+    department_a: str,
+    department_b: str,
+) -> None:
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    api.patch(f"/admin/users/{uid}", json={"department_id": department_a}, headers=super_admin_headers)
+    r = api.patch(f"/admin/users/{uid}", json={"department_id": department_b}, headers=super_admin_headers)
+    assert r.status_code == 200
+    assert r.json()["department_id"] == department_b
+
+
+def test_super_admin_can_clear_customer_department_assignment(
+    api: TestClient,
+    user_a: dict,
+    super_admin_headers: dict,
+    department_a: str,
+) -> None:
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    api.patch(f"/admin/users/{uid}", json={"department_id": department_a}, headers=super_admin_headers)
+    r = api.patch(f"/admin/users/{uid}", json={"department_id": None}, headers=super_admin_headers)
+    assert r.status_code == 200
+    assert r.json()["department_id"] is None
+
+
+def test_dept_admin_cannot_change_customer_department(
+    api: TestClient,
+    user_a: dict,
+    dept_admin_with_department_headers: dict,
+    super_admin_headers: dict,
+    department_b: str,
+) -> None:
+    """PATCH /admin/users/{id} is super_admin only — dept_admin gets 403."""
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    r = api.patch(f"/admin/users/{uid}", json={"department_id": department_b},
+                  headers=dept_admin_with_department_headers)
+    assert r.status_code == 403
+
+
+def test_customer_without_ticket_visible_after_assignment(
+    api: TestClient,
+    user_a: dict,
+    dept_admin_with_department: dict,
+    dept_admin_with_department_headers: dict,
+    super_admin_headers: dict,
+) -> None:
+    """Core invariant: assignment via User.department_id, not Ticket.department_id."""
+    dept_id = dept_admin_with_department["department_id"]
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    api.patch(f"/admin/users/{uid}", json={"department_id": dept_id}, headers=super_admin_headers)
+
+    # No ticket created — customer still visible via User.department_id
+    cid = _get_customer_id(api, user_a["phone"], super_admin_headers)
+    r = api.get(f"/admin/customers/{cid}", headers=dept_admin_with_department_headers)
+    assert r.status_code == 200
+
+
+def test_customer_dept_and_ticket_dept_are_independent(
+    api: TestClient,
+    user_a: dict,
+    auth_headers: dict,
+    dept_admin_with_department: dict,
+    dept_admin_with_department_headers: dict,
+    super_admin_headers: dict,
+    department_b: str,
+) -> None:
+    """Assigning customer to dept_a but routing their ticket to dept_b:
+    customer stays visible to dept_a admin (ownership),
+    but the ticket should NOT be visible in their ticket sub-resource."""
+    dept_a = dept_admin_with_department["department_id"]
+    uid = _get_user_id(api, user_a["phone"], super_admin_headers)
+    api.patch(f"/admin/users/{uid}", json={"department_id": dept_a}, headers=super_admin_headers)
+
+    ticket = _create_ticket(api, auth_headers, subject="Routed elsewhere")
+    _assign_ticket(api, ticket["id"], department_b, super_admin_headers)
+
+    cid = _get_customer_id(api, user_a["phone"], super_admin_headers)
+
+    # Customer visible to dept_a admin ✓
+    profile_r = api.get(f"/admin/customers/{cid}", headers=dept_admin_with_department_headers)
+    assert profile_r.status_code == 200
+
+    # Ticket in dept_b NOT visible to dept_a admin via tickets sub-resource ✓
+    tickets_r = api.get(f"/admin/customers/{cid}/tickets", headers=dept_admin_with_department_headers)
+    assert tickets_r.status_code == 200
+    ticket_ids = {t["id"] for t in tickets_r.json()}
+    assert ticket["id"] not in ticket_ids, "Ticket in dept_b must not appear for dept_a admin"
