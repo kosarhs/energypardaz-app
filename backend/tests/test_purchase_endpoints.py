@@ -81,7 +81,9 @@ def test_cannot_fetch_another_users_order(api: TestClient, auth_headers: dict, a
     assert r.status_code == 404
 
 
-def test_pay_order_transitions_status_and_blocks_double_pay(api: TestClient, auth_headers: dict) -> None:
+def test_pay_order_transitions_status_and_resumes_pending_without_new_transaction(
+    api: TestClient, auth_headers: dict
+) -> None:
     created = api.post(
         "/purchase/orders",
         json={
@@ -102,8 +104,13 @@ def test_pay_order_transitions_status_and_blocks_double_pay(api: TestClient, aut
     fetched = api.get(f"/purchase/orders/{order_id}", headers=auth_headers)
     assert fetched.json()["status"] == "pending_payment"
 
-    double_pay = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
-    assert double_pay.status_code == 409
+    resume = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert resume.status_code == 200
+    assert resume.json()["redirect_url"] == pay.json()["redirect_url"]
+
+    txns = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert len(txns) == 1
+    assert txns[0]["status"] == "pending"
 
 
 def test_pay_order_reverts_to_failed_and_returns_502_when_gateway_rejects_the_request(
@@ -233,3 +240,92 @@ def test_cannot_confirm_another_users_order_payment(api: TestClient, auth_header
         f"/purchase/orders/{order_id}/mock-confirm-payment", json={"status": "paid"}, headers=auth_headers_b
     )
     assert confirm.status_code == 404
+
+
+def test_cancel_pending_payment_is_idempotent_and_marks_transaction_failed(
+    api: TestClient, auth_headers: dict
+) -> None:
+    order_id = _create_and_pay_order(api, auth_headers)
+
+    cancelled = api.post(f"/purchase/orders/{order_id}/cancel", headers=auth_headers)
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+
+    again = api.post(f"/purchase/orders/{order_id}/cancel", headers=auth_headers)
+    assert again.status_code == 200
+    assert again.json()["status"] == "cancelled"
+
+    txns = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert txns
+    assert txns[0]["status"] == "failed"
+
+    pay = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert pay.status_code == 409
+
+
+def test_cancel_rejects_draft_failed_and_paid(api: TestClient, auth_headers: dict) -> None:
+    draft = api.post(
+        "/purchase/orders",
+        json={
+            "off_peak_kwh": 1,
+            "mid_peak_kwh": 0,
+            "peak_kwh": 0,
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=auth_headers,
+    )
+    draft_id = draft.json()["id"]
+    assert api.post(f"/purchase/orders/{draft_id}/cancel", headers=auth_headers).status_code == 409
+
+    pending_id = _create_and_pay_order(api, auth_headers)
+    api.post(f"/purchase/orders/{pending_id}/mock-confirm-payment", json={"status": "failed"}, headers=auth_headers)
+    assert api.get(f"/purchase/orders/{pending_id}", headers=auth_headers).json()["status"] == "failed"
+    assert api.post(f"/purchase/orders/{pending_id}/cancel", headers=auth_headers).status_code == 409
+
+    paid_id = _create_and_pay_order(api, auth_headers)
+    api.post(f"/purchase/orders/{paid_id}/mock-confirm-payment", json={"status": "paid"}, headers=auth_headers)
+    assert api.post(f"/purchase/orders/{paid_id}/cancel", headers=auth_headers).status_code == 409
+    assert api.post(f"/purchase/orders/{paid_id}/pay", headers=auth_headers).status_code == 409
+
+
+def test_cancel_requires_ownership(api: TestClient, auth_headers: dict, auth_headers_b: dict) -> None:
+    order_id = _create_and_pay_order(api, auth_headers)
+    assert api.post(f"/purchase/orders/{order_id}/cancel", headers=auth_headers_b).status_code == 404
+
+
+def test_failed_retry_records_new_attempt_and_verify_uses_latest_authority(
+    api: TestClient, auth_headers: dict
+) -> None:
+    order_id = _create_and_pay_order(api, auth_headers)
+    first_ref = next(
+        t["gateway_ref"] for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id
+    )
+    api.post(f"/purchase/orders/{order_id}/mock-confirm-payment", json={"status": "failed"}, headers=auth_headers)
+
+    retry = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert retry.status_code == 200
+    assert api.get(f"/purchase/orders/{order_id}", headers=auth_headers).json()["status"] == "pending_payment"
+
+    txns = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert len(txns) == 2
+    latest = max(txns, key=lambda t: t["created_at"])
+    assert latest["gateway_ref"] != first_ref
+    assert latest["status"] == "pending"
+
+    verified = api.post(
+        f"/purchase/orders/{order_id}/verify-payment",
+        json={"authority": latest["gateway_ref"]},
+        headers=auth_headers,
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["verified"] is True
+    assert verified.json()["order"]["status"] == "paid"
+
+    stale = api.post(
+        f"/purchase/orders/{order_id}/verify-payment",
+        json={"authority": first_ref},
+        headers=auth_headers,
+    )
+    assert stale.status_code == 200
+    assert stale.json()["order"]["status"] == "paid"

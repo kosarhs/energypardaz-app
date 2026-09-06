@@ -10,10 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import block_mock_payment_endpoint, get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
 from app.modules.integrations.payment_gateway import get_payment_gateway
+from app.modules.integrations.payment_gateway.config import resolve_zarinpal_urls
 from app.modules.integrations.payment_gateway.zarinpal import PaymentConfigError, PaymentGatewayError
 from app.modules.purchase.models import Order, OrderStatus
 from app.modules.purchase.pricing import (
@@ -55,11 +57,52 @@ def _price_from_current_rates(
     return calculate_purchase_price(off_peak_kwh, mid_peak_kwh, peak_kwh, rate_off_peak, rate_mid_peak, rate_peak)
 
 
-def _get_owned_order_or_404(db: Session, order_id: uuid.UUID, user_id: uuid.UUID) -> Order:
-    order = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user_id))
+def _get_owned_order_or_404(
+    db: Session, order_id: uuid.UUID, user_id: uuid.UUID, *, for_update: bool = False
+) -> Order:
+    stmt = select(Order).where(Order.id == order_id, Order.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    order = db.scalar(stmt)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
     return order
+
+
+def _redirect_url_for_gateway_ref(order_id: uuid.UUID, gateway_ref: str) -> str:
+    """Rebuild the browser StartPay URL for an Authority we already issued - no new gateway request."""
+    if (settings.PAYMENT_GATEWAY or "").strip().lower() == "zarinpal":
+        return f"{resolve_zarinpal_urls().startpay_base_url}/{gateway_ref}"
+    return f"https://fake-payment-gateway.local/pay/{order_id}"
+
+
+def _create_gateway_payment_attempt(db: Session, order: Order, current_user: User) -> OrderPayOut:
+    gateway = get_payment_gateway()
+    try:
+        redirect_url, gateway_ref = gateway.create_payment_redirect(
+            order.id,
+            order.calculated_price,
+            callback_path=f"/payment/callback?kind=order&ref={order.id}",
+            description=f"Order {order.id}",
+        )
+    except (PaymentGatewayError, PaymentConfigError):
+        order.status = OrderStatus.failed
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to start the payment. Please try again in a moment.",
+        )
+
+    record_payment_transaction(
+        db,
+        user_id=current_user.id,
+        related_type=PaymentRelatedType.order_payment,
+        related_id=order.id,
+        amount=order.calculated_price,
+        gateway=gateway.name,
+        gateway_ref=gateway_ref,
+    )
+    return OrderPayOut(redirect_url=redirect_url, message="Order marked as pending payment.")
 
 
 @router.post("/quote", response_model=PurchaseQuoteOut)
@@ -128,16 +171,34 @@ def pay_order(
     db: Session = Depends(get_db),
 ) -> OrderPayOut:
     """
-    Stub for now - no real payment gateway has been chosen/set up yet
-    (spec §13 checklist). This marks the order as pending_payment and hands
-    back a fake redirect URL from MockPaymentGateway, so the rest of the
-    flow can be built and tested against a predictable mock, exactly like
-    MockSmsProvider for OTP codes. Also records a `payment_transactions`
-    audit row (spec §6) - see `transactions/service.py`. There's no
-    webhook yet to resolve it past `pending` - that arrives with a real
-    gateway integration.
+    Starts or resumes payment for an owned order.
+
+    - `draft` / `failed`: new gateway request + new `payment_transactions` row.
+    - `pending_payment`: if a pending attempt with a stored `gateway_ref`
+      already exists, resume that same StartPay URL (do not mint a second
+      Authority). Otherwise start a fresh attempt.
+    - `paid` / `cancelled`: rejected.
     """
-    order = _get_owned_order_or_404(db, order_id, current_user.id)
+    order = _get_owned_order_or_404(db, order_id, current_user.id, for_update=True)
+
+    if order.status in (OrderStatus.paid, OrderStatus.cancelled):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order cannot be submitted for payment (current status: {order.status.value}).",
+        )
+
+    if order.status == OrderStatus.pending_payment:
+        existing = get_payment_transaction(db, PaymentRelatedType.order_payment, order.id)
+        if (
+            existing is not None
+            and existing.status == PaymentTransactionStatus.pending
+            and existing.gateway_ref
+        ):
+            return OrderPayOut(
+                redirect_url=_redirect_url_for_gateway_ref(order.id, existing.gateway_ref),
+                message="Resuming existing payment attempt.",
+            )
+        return _create_gateway_payment_attempt(db, order, current_user)
 
     if order.status not in (OrderStatus.draft, OrderStatus.failed):
         raise HTTPException(
@@ -148,41 +209,51 @@ def pay_order(
     order.status = OrderStatus.pending_payment
     db.commit()
     db.refresh(order)
+    return _create_gateway_payment_attempt(db, order, current_user)
 
-    gateway = get_payment_gateway()
-    try:
-        redirect_url, gateway_ref = gateway.create_payment_redirect(
-            order.id,
-            order.calculated_price,
-            callback_path=f"/payment/callback?kind=order&ref={order.id}",
-            description=f"Order {order.id}",
-        )
-    except (PaymentGatewayError, PaymentConfigError):
-        # Same pattern as wallet/router.py's deposit() - the gateway already
-        # logged the specific reason (invalid merchant ID, network error,
-        # gateway-reported rejection, ...), the caller only ever sees one
-        # generic message. The order was already marked pending_payment
-        # just above, so without reverting it here it would be stuck there
-        # forever with no way to retry - `failed` is already an allowed
-        # status to resubmit for payment from (see the check above).
-        order.status = OrderStatus.failed
-        db.commit()
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderOut)
+def cancel_order(
+    order_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Order:
+    """
+    User-initiated cancel. Only `pending_payment` becomes `cancelled`.
+    Already-`cancelled` is idempotent. `paid` is never cancelled.
+    `draft`/`failed` are rejected so those orders stay retryable via `/pay`.
+    """
+    order = _get_owned_order_or_404(db, order_id, current_user.id, for_update=True)
+
+    if order.status == OrderStatus.cancelled:
+        return order
+    if order.status == OrderStatus.paid:
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unable to start the payment. Please try again in a moment.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A paid order cannot be cancelled.",
+        )
+    if order.status != OrderStatus.pending_payment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only pending_payment orders can be cancelled (current status: {order.status.value}).",
         )
 
-    record_payment_transaction(
-        db,
-        user_id=current_user.id,
-        related_type=PaymentRelatedType.order_payment,
-        related_id=order.id,
-        amount=order.calculated_price,
-        gateway=gateway.name,
-        gateway_ref=gateway_ref,
-    )
+    order.status = OrderStatus.cancelled
+    db.commit()
+    db.refresh(order)
 
-    return OrderPayOut(redirect_url=redirect_url, message="Order marked as pending payment.")
+    existing = get_payment_transaction(db, PaymentRelatedType.order_payment, order.id)
+    if existing is not None and existing.status == PaymentTransactionStatus.pending:
+        # PaymentTransaction has no `cancelled` status - mark the attempt failed.
+        resolve_payment_transaction(
+            db,
+            PaymentRelatedType.order_payment,
+            order.id,
+            PaymentTransactionStatus.failed,
+            gateway_ref=existing.gateway_ref,
+        )
+
+    return order
 
 
 @router.post("/orders/{order_id}/mock-confirm-payment", response_model=OrderOut)
@@ -257,14 +328,16 @@ def verify_order_payment(
         return OrderVerifyPaymentOut(order=order, verified=True, message="Payment already verified.")
     if order.status == OrderStatus.failed:
         return OrderVerifyPaymentOut(order=order, verified=False, message="Payment already marked as failed.")
-    if order.status != OrderStatus.pending_payment:
+    if order.status not in (OrderStatus.pending_payment, OrderStatus.cancelled):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Order is not awaiting payment (current status: {order.status.value}).",
         )
 
-    txn_record = get_payment_transaction(db, PaymentRelatedType.order_payment, order.id)
-    if txn_record is None or txn_record.gateway_ref != payload.authority:
+    txn_record = get_payment_transaction(
+        db, PaymentRelatedType.order_payment, order.id, gateway_ref=payload.authority
+    )
+    if txn_record is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The provided Authority does not match this order's payment request.",
@@ -277,6 +350,9 @@ def verify_order_payment(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Unable to verify the payment. Please try again in a moment.",
         )
+
+    if order.status == OrderStatus.cancelled and not verified:
+        return OrderVerifyPaymentOut(order=order, verified=False, message=message)
 
     try:
         order = resolve_order_payment(db, order, OrderStatus.paid if verified else OrderStatus.failed)
@@ -293,6 +369,7 @@ def verify_order_payment(
         PaymentRelatedType.order_payment,
         order.id,
         PaymentTransactionStatus.success if verified else PaymentTransactionStatus.failed,
+        gateway_ref=payload.authority,
     )
 
     if verified:

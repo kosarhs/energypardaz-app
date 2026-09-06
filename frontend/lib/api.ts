@@ -372,6 +372,10 @@ export function payOrder(accessToken: string, orderId: string): Promise<{ redire
   return authSend(`/purchase/orders/${orderId}/pay`, accessToken, "POST");
 }
 
+export function cancelOrder(accessToken: string, orderId: string): Promise<Order> {
+  return authSend(`/purchase/orders/${orderId}/cancel`, accessToken, "POST");
+}
+
 export function mockConfirmPayment(
   accessToken: string,
   orderId: string,

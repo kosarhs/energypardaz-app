@@ -130,6 +130,23 @@ _Nothing pending in this file yet. Add new work here first._
 
 ---
 
+## 2026-09-06 — Purchase order pay/cancel workflow
+
+**Requested:** On `/purchase`, pending orders need «ادامه پرداخت» and «ثبت ناموفق و کنسل کردن عملیات». Status flow: draft → pending_payment → paid, with failed (retryable) and cancelled (user abort). Do not break Zarinpal callback verify.
+
+**Done:**
+- `POST /purchase/orders/{id}/pay` resumes an existing pending gateway attempt instead of creating a second Authority/transaction.
+- Failed orders still start a new payment attempt; lookup uses the matching/latest `gateway_ref` so retries do not confuse verify.
+- New `POST /purchase/orders/{id}/cancel` (owned `pending_payment` only; paid never cancelled; draft/failed rejected; cancelled is idempotent). Pending `PaymentTransaction` is marked `failed` (no new txn enum).
+- Purchase history shows continue/cancel; mock confirm buttons only outside production builds.
+- Callback page re-saved as UTF-8 (Persian copy unchanged in logic).
+
+**How to verify:** Create an order → pay → history shows continue + cancel. Continue redirects without a second transaction. Cancel sets status «لغو‌شده» and hides pay. Failed mock → continue pay works. `/payment/callback` still posts Authority to verify-payment.
+
+**Files / modules:** `backend/app/modules/purchase/router.py`, `purchase/service.py`, `transactions/service.py`, `frontend/app/purchase/page.tsx`, `frontend/lib/api.ts`, `frontend/app/payment/callback/page.tsx`
+
+---
+
 ## Chronological delivery log
 
 ### 2025–2026 — Phase 0: scaffolding

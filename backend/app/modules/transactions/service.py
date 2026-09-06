@@ -21,6 +21,8 @@ def get_payment_transaction(
     db: Session,
     related_type: PaymentRelatedType,
     related_id: uuid.UUID,
+    *,
+    gateway_ref: str | None = None,
 ) -> PaymentTransaction | None:
     """
     Looks up the audit row for a given order/wallet-deposit attempt - the
@@ -29,13 +31,21 @@ def get_payment_transaction(
     actually issued for it, to check against whatever Authority the
     caller supplies. A mismatch means a forged/reused Authority is being
     used to try to resolve a payment it was never issued for.
+
+    An order can have more than one row after a failed→retry (a new
+    pending attempt is recorded rather than mutating the failed one).
+    Pass `gateway_ref` to pin the exact attempt; otherwise the newest
+    row is returned so resume/cancel/verify never pick a stale attempt.
     """
-    return db.scalar(
-        select(PaymentTransaction).where(
-            PaymentTransaction.related_type == related_type,
-            PaymentTransaction.related_id == related_id,
-        )
+    stmt = select(PaymentTransaction).where(
+        PaymentTransaction.related_type == related_type,
+        PaymentTransaction.related_id == related_id,
     )
+    if gateway_ref is not None:
+        stmt = stmt.where(PaymentTransaction.gateway_ref == gateway_ref)
+    else:
+        stmt = stmt.order_by(PaymentTransaction.created_at.desc())
+    return db.scalars(stmt).first()
 
 
 def record_payment_transaction(
@@ -68,14 +78,11 @@ def resolve_payment_transaction(
     related_type: PaymentRelatedType,
     related_id: uuid.UUID,
     new_status: PaymentTransactionStatus,
+    *,
+    gateway_ref: str | None = None,
 ) -> PaymentTransaction | None:
     """Best-effort: updates the matching payment_transactions row's status, if one exists for this related object."""
-    txn = db.scalar(
-        select(PaymentTransaction).where(
-            PaymentTransaction.related_type == related_type,
-            PaymentTransaction.related_id == related_id,
-        )
-    )
+    txn = get_payment_transaction(db, related_type, related_id, gateway_ref=gateway_ref)
     if txn is None:
         return None
     txn.status = new_status

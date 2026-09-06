@@ -22,6 +22,7 @@ import {
   mockConfirmPayment,
   type Order,
   payOrder,
+  cancelOrder,
   type PurchaseQuote,
 } from "@/lib/api";
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
@@ -45,6 +46,8 @@ const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
   failed: "danger",
   cancelled: "danger",
 };
+
+const SHOW_MOCK_PAYMENT_TOOLS = process.env.NODE_ENV !== "production";
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -78,6 +81,7 @@ export default function PurchasePage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<{ id: string; message: string } | null>(null);
 
   useEffect(() => {
     const token = getAccessToken();
@@ -192,13 +196,51 @@ export default function PurchasePage() {
       setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? { ...o, status: "pending_payment" } : o)));
 
       setRedirecting(redirect_url);
-      setTimeout(() => {
-        window.location.href = redirect_url;
-      }, 1500);
+      window.location.href = redirect_url;
     } catch (err) {
       setConfirmError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
       setConfirming(false);
+    }
+  }
+
+  async function handleContinuePayment(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      const { redirect_url } = await payOrder(token, order.id);
+      setOrders((prev) =>
+        (prev ?? []).map((o) => (o.id === order.id ? { ...o, status: "pending_payment" } : o))
+      );
+      setRedirecting(redirect_url);
+      window.location.href = redirect_url;
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  }
+
+  async function handleCancelOrder(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      const updated = await cancelOrder(token, order.id);
+      setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
     }
   }
 
@@ -210,7 +252,10 @@ export default function PurchasePage() {
       const updated = await mockConfirmPayment(token, order.id, status);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
     } catch (err) {
-      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
     } finally {
       setResolvingOrderId(null);
     }
@@ -260,8 +305,7 @@ export default function PurchasePage() {
       <div className="flex flex-col gap-6">
         {redirecting && (
           <div className="rounded-2xl bg-primary-light p-4 text-body-sm text-primary-dark">
-            سفارش شما ثبت شد. در حال انتقال به درگاه پرداخت (آزمایشی)... چون درگاه واقعی هنوز متصل نشده، این آدرس
-            یک آدرس آزمایشی و غیرواقعی است.
+            سفارش شما ثبت شد. در حال انتقال به درگاه پرداخت...
           </div>
         )}
 
@@ -411,34 +455,66 @@ export default function PurchasePage() {
                       </td>
                       <td className="px-6 py-4 text-body-sm text-ink-500">{formatDateTime(order.created_at)}</td>
                       <td className="px-6 py-4">
-                        {order.status === "pending_payment" ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "paid")}
-                              className="gap-1 text-success hover:border-success hover:bg-success/10"
-                            >
-                              <Check size={14} />
-                              تایید پرداخت (آزمایشی)
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "failed")}
-                              className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
-                            >
-                              <X size={14} />
-                              ثبت ناموفق
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-caption text-ink-300">—</span>
-                        )}
+                        <div className="flex flex-col items-start gap-2">
+                          {(order.status === "pending_payment" || order.status === "failed") && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={resolvingOrderId === order.id || !!redirecting}
+                                onClick={() => handleContinuePayment(order)}
+                                className="gap-1"
+                              >
+                                ادامه پرداخت
+                              </Button>
+                              {order.status === "pending_payment" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={resolvingOrderId === order.id || !!redirecting}
+                                  onClick={() => handleCancelOrder(order)}
+                                  className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                                >
+                                  <X size={14} />
+                                  ثبت ناموفق و کنسل کردن عملیات
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                          {SHOW_MOCK_PAYMENT_TOOLS && order.status === "pending_payment" && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "paid")}
+                                className="gap-1 text-success hover:border-success hover:bg-success/10"
+                              >
+                                <Check size={14} />
+                                تایید پرداخت (آزمایشی)
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "failed")}
+                                className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                              >
+                                <X size={14} />
+                                ثبت ناموفق
+                              </Button>
+                            </div>
+                          )}
+                          {order.status !== "pending_payment" && order.status !== "failed" && (
+                            <span className="text-caption text-ink-300">—</span>
+                          )}
+                          {orderActionError?.id === order.id && (
+                            <p className="text-caption text-danger">{orderActionError.message}</p>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

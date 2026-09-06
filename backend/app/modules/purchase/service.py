@@ -25,6 +25,17 @@ def resolve_order_payment(db: Session, order: Order, new_status: OrderStatus) ->
     resolutions race (e.g. a duplicate/replayed callback) so an order can
     never be marked paid twice or flip from paid back to failed.
     """
+    if order.status == OrderStatus.cancelled and new_status == OrderStatus.paid:
+        # User cancelled in our UI, then the gateway still confirmed money
+        # moved - honour the server-to-server verify so we do not drop a
+        # real payment.
+        order.status = new_status
+        order.paid_at = datetime.now(timezone.utc)
+        db.add(order)
+        db.commit()
+        db.refresh(order)
+        return order
+
     if order.status != OrderStatus.pending_payment:
         raise OrderAlreadyResolvedError(f"Order already resolved (status: {order.status.value}).")
 
