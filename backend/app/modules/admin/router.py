@@ -359,6 +359,11 @@ def list_customers(
     """
     stmt = select(User).where(User.role == UserRole.customer)
 
+    if current_admin.role == UserRole.dept_admin:
+        if current_admin.department_id is None:
+            return []
+        stmt = stmt.where(User.department_id == current_admin.department_id)
+
     if is_active is not None:
         stmt = stmt.where(User.is_active == is_active)
     if search:
