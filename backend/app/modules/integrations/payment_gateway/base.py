@@ -15,7 +15,7 @@ from uuid import UUID
 
 
 class PaymentGateway(Protocol):
-    #  Short, stable identifier stored in `payment_transactions.gateway`
+    # Short, stable identifier stored in `payment_transactions.gateway`
     # (spec §6) - e.g. "mock", "zarinpal".
     name: str
 
@@ -42,6 +42,16 @@ class PaymentGateway(Protocol):
         (e.g. Zarinpal's "Authority") - store `gateway_ref` and compare it
         against what the gateway reports back at callback time, so a
         forged/reused reference can never resolve someone else's payment.
+        """
+        ...
+
+    def get_payment_redirect_url(self, gateway_ref: str) -> str:
+        """
+        Builds the payment redirect URL for an existing payment attempt.
+
+        This is used when the user wants to continue a payment that already
+        has a gateway reference. It must NOT create a new payment attempt
+        or generate a new gateway reference.
         """
         ...
 

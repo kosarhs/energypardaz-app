@@ -41,7 +41,17 @@ class MockPaymentGateway(PaymentGateway):
             callback_path,
         )
         return f"https://fake-payment-gateway.local/pay/{reference_id}", gateway_ref
+    def get_payment_redirect_url(self, gateway_ref: str) -> str:
+        """
+        Builds the redirect URL for an existing mock payment attempt.
 
+        This keeps the same gateway reference and does not create a new
+        payment attempt.
+        """
+        if not gateway_ref.strip():
+            raise ValueError("Payment gateway reference is empty.")
+
+        return f"https://fake-payment-gateway.local/pay/{gateway_ref}"
     def verify_payment(self, gateway_ref: str, amount_toman: Decimal) -> tuple[bool, str]:
         logger.info("[MOCK PAYMENT GATEWAY] verify requested for ref %s, amount %s - always succeeds", gateway_ref, amount_toman)
         return True, "MOCK-VERIFIED"

@@ -114,7 +114,21 @@ class ZarinpalPaymentGateway(PaymentGateway):
         redirect_url = f"{urls.startpay_base_url}/{authority}"
         logger.info("[ZARINPAL] payment request created for %s: authority=%s", reference_id, authority)
         return redirect_url, authority
+    def get_payment_redirect_url(self, gateway_ref: str) -> str:
+        """
+        Builds the redirect URL for an existing Zarinpal payment attempt.
 
+        This does not create a new payment request. It only reconstructs
+        the StartPay URL from the existing Authority so the user can
+        continue the same payment attempt.
+        """
+        validate_zarinpal_config()
+        urls = resolve_zarinpal_urls()
+
+        if not gateway_ref.strip():
+            raise PaymentGatewayError("Payment gateway reference is empty.")
+
+        return f"{urls.startpay_base_url}/{gateway_ref}"
     def verify_payment(self, gateway_ref: str, amount_toman: Decimal) -> tuple[bool, str]:
         validate_zarinpal_config()
         urls = resolve_zarinpal_urls()

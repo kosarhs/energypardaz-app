@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Check, LogOut, Receipt, X, Zap } from "lucide-react";
+import { ArrowLeft, LogOut, Receipt, X, Zap } from "lucide-react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
@@ -20,7 +20,8 @@ import {
   getPurchaseQuote,
   logout as apiLogout,
   type Me,
-  mockConfirmPayment,
+  cancelOrder,
+  continueOrderPayment,
   type Order,
   payOrder,
   type PurchaseQuote,
@@ -88,7 +89,7 @@ export default function PurchasePage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
-  const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
+ 
 
   useEffect(() => {
     const token = getAccessToken();
@@ -213,20 +214,39 @@ export default function PurchasePage() {
     }
   }
 
-  async function handleMockResolve(order: Order, status: "paid" | "failed") {
+
+  async function handleContinuePayment(order: Order) {
     const token = getAccessToken();
     if (!token) return;
-    setResolvingOrderId(order.id);
+
+    setError(null);
+    setRedirecting(order.id);
+
     try {
-      const updated = await mockConfirmPayment(token, order.id, status);
+      const { redirect_url } = await continueOrderPayment(token, order.id);
+      window.location.href = redirect_url;
+    } catch (err) {
+      setRedirecting(null);
+      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    }
+  }
+
+  async function handleCancelOrder(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+
+    setError(null);
+    setRedirecting(order.id);
+
+    try {
+      const updated = await cancelOrder(token, order.id);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
-      setResolvingOrderId(null);
+      setRedirecting(null);
     }
   }
-
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center">
@@ -426,31 +446,32 @@ export default function PurchasePage() {
                       <td className="px-6 py-4 text-body-sm text-ink-500">{formatDateTime(order.created_at)}</td>
                       <td className="px-6 py-4">
                         {order.status === "pending_payment" ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "paid")}
-                              className="gap-1 text-success hover:border-success hover:bg-success/10"
-                            >
-                              <Check size={14} />
-                              تایید پرداخت (آزمایشی)
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "failed")}
-                              className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
-                            >
-                              <X size={14} />
-                              ثبت ناموفق
-                            </Button>
-                          </div>
-                        ) : (
+  <div className="flex items-center gap-2">
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={redirecting === order.id}
+      onClick={() => handleContinuePayment(order)}
+      className="gap-1"
+    >
+      <ArrowLeft size={14} />
+      ادامه پرداخت
+    </Button>
+
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={redirecting === order.id}
+      onClick={() => handleCancelOrder(order)}
+      className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+    >
+      <X size={14} />
+      لغو
+    </Button>
+  </div>
+) : (
                           <span className="text-caption text-ink-300">—</span>
                         )}
                       </td>

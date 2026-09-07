@@ -313,6 +313,124 @@ def pay_order(
     "/orders/{order_id}/mock-confirm-payment",
     response_model=OrderOut,
 )
+
+@router.post("/orders/{order_id}/continue-payment", response_model=OrderPayOut)
+def continue_order_payment(
+    order_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderPayOut:
+    """
+    Resume the latest pending payment attempt for an order.
+
+    This never creates a new payment attempt. It reuses the existing
+    gateway reference stored in payment_transactions.
+    """
+    order = _get_owned_order_or_404(
+        db,
+        order_id,
+        current_user.id,
+    )
+
+    if order.status != OrderStatus.pending_payment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Order is not awaiting payment "
+                f"(current status: {order.status.value})."
+            ),
+        )
+
+    pending_transaction = db.scalar(
+        select(PaymentTransaction)
+        .where(
+            PaymentTransaction.related_type == PaymentRelatedType.order_payment,
+            PaymentTransaction.related_id == order.id,
+            PaymentTransaction.status == PaymentTransactionStatus.pending,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+        .limit(1)
+    )
+
+    if pending_transaction is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No pending payment attempt was found for this order.",
+        )
+
+    gateway = get_payment_gateway()
+
+    if pending_transaction.gateway != gateway.name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "The payment gateway for this attempt is no longer available. "
+                "Please contact support."
+            ),
+        )
+
+    try:
+        redirect_url = gateway.get_payment_redirect_url(
+            pending_transaction.gateway_ref,
+        )
+    except (PaymentGatewayError, PaymentConfigError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to continue the payment. Please try again in a moment.",
+        )
+
+    return OrderPayOut(
+        redirect_url=redirect_url,
+        message="Continuing the existing payment attempt.",
+    )
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderOut)
+def cancel_order(
+    order_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Order:
+    """
+    Cancel an order that has not been successfully paid.
+
+    Existing payment transactions are kept unchanged for audit purposes.
+    They are never marked as "cancelled" because that is not a supported
+    PaymentTransactionStatus.
+    """
+    order = _get_owned_order_or_404(
+        db,
+        order_id,
+        current_user.id,
+    )
+
+    if order.status == OrderStatus.paid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A paid order cannot be cancelled.",
+        )
+
+    if order.status == OrderStatus.cancelled:
+        return order
+
+    if order.status not in (
+        OrderStatus.draft,
+        OrderStatus.pending_payment,
+        OrderStatus.failed,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "This order cannot be cancelled "
+                f"(current status: {order.status.value})."
+            ),
+        )
+
+    order.status = OrderStatus.cancelled
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+
+    return order
 def mock_confirm_payment(
     order_id: uuid.UUID,
     payload: OrderConfirmPaymentIn,
