@@ -82,3 +82,31 @@ def resolve_payment_transaction(
     db.commit()
     db.refresh(txn)
     return txn
+
+
+
+def get_payment_transaction_by_gateway_ref(
+    db: Session,
+    related_type: PaymentRelatedType,
+    related_id: uuid.UUID,
+    gateway_ref: str,
+) -> PaymentTransaction | None:
+    return db.scalar(
+        select(PaymentTransaction).where(
+            PaymentTransaction.related_type == related_type,
+            PaymentTransaction.related_id == related_id,
+            PaymentTransaction.gateway_ref == gateway_ref,
+        )
+    )
+def has_pending_payment_transaction(
+    db: Session,
+    related_type: PaymentRelatedType,
+    related_id: uuid.UUID,
+) -> bool:
+    return db.scalar(
+        select(PaymentTransaction.id).where(
+            PaymentTransaction.related_type == related_type,
+            PaymentTransaction.related_id == related_id,
+            PaymentTransaction.status == PaymentTransactionStatus.pending,
+        ).limit(1)
+    ) is not None

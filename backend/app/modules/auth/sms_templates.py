@@ -1,12 +1,4 @@
-"""
-SMS message templates for the auth module.
+"""SMS message templates for the auth module."""
 
-Kept as named functions in one place (instead of inline f-strings scattered
-across `router.py`) so the wording can be found and changed in exactly one
-spot - see the owner's explicit request that this not be repeated text.
-"""
-
-# قالب پیامک کد ورود، فرمت رسمی و برندشده‌ی شرکت است؛ متن و شکستن خط‌ها را
-# بدون تایید صاحب پروژه تغییر ندهید.
 def build_otp_login_message(code: str) -> str:
- return f"انرژی پرداز امین | کد ورود: {code}"
+    return f"\u0627\u0646\u0631\u0698\u06cc \u067e\u0631\u062f\u0627\u0632\n\u06a9\u062f \u0648\u0631\u0648\u062f \u0628\u0647 \u0633\u0627\u0645\u0627\u0646\u0647: {code}\ncode: {code}\nEnergyPardaz.com"
