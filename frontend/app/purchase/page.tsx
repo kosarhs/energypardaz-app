@@ -25,6 +25,7 @@ import {
   payOrder,
   continueOrderPayment,
   cancelOrder,
+  createCreditRequest,
   type PurchaseQuote,
 } from "@/lib/api";
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
@@ -91,6 +92,8 @@ export default function PurchasePage() {
 
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [creditSuccess, setCreditSuccess] = useState<string | null>(null);
+  const [purchaseType, setPurchaseType] = useState<"cash" | "credit">("cash");
   const [redirecting, setRedirecting] = useState<string | null>(null);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
   const [orderActionError, setOrderActionError] = useState<{ id: string; message: string } | null>(null);
@@ -159,6 +162,7 @@ export default function PurchasePage() {
     e.preventDefault();
     setQuoteError(null);
     setConfirmError(null);
+    setCreditSuccess(null);
 
     const off = Number(kwhValues.off_peak_kwh);
     const mid = Number(kwhValues.mid_peak_kwh);
@@ -185,6 +189,7 @@ export default function PurchasePage() {
   async function handleConfirmPurchase() {
     if (!quote) return;
     setConfirmError(null);
+    setCreditSuccess(null);
 
     if (periodEnd < periodStart) {
       setConfirmError("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.");
@@ -196,6 +201,23 @@ export default function PurchasePage() {
 
     setConfirming(true);
     try {
+      if (purchaseType === "credit") {
+        await createCreditRequest(token, {
+          off_peak_kwh: kwhValues.off_peak_kwh,
+          mid_peak_kwh: kwhValues.mid_peak_kwh,
+          peak_kwh: kwhValues.peak_kwh,
+          period_start: periodStart,
+          period_end: periodEnd,
+        });
+        setCreditSuccess("درخواست اعتبار ثبت شد و در انتظار بررسی است.");
+        setOffPeak("");
+        setMidPeak("");
+        setPeak("");
+        setQuote(null);
+        setPurchaseType("cash");
+        return;
+      }
+
       const order = await createOrder(token, {
         bill_id: selectedBillId || null,
         ...kwhValues,
@@ -420,26 +442,87 @@ export default function PurchasePage() {
             <CardHeader title="جزئیات قیمت" description="پس از دریافت قیمت، ریز محاسبات اینجا نمایش داده می‌شود." />
             {quote ? (
               <>
-                <div className="flex flex-col gap-2">
-                  <BreakdownRow label="کم‌مصرف" item={quote.pricing_breakdown.off_peak} />
-                  <BreakdownRow label="میان‌مصرف" item={quote.pricing_breakdown.mid_peak} />
-                  <BreakdownRow label="پرمصرف" item={quote.pricing_breakdown.peak} />
-                </div>
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <span className="text-body font-semibold text-ink-900">مبلغ قابل پرداخت</span>
-                  <span className="text-heading-2 text-primary-dark">{formatToman(quote.total_price)}</span>
-                </div>
+                {(() => {
+                  const cashQuote = quote.cash ?? {
+                    total_price: quote.total_price,
+                    pricing_breakdown: quote.pricing_breakdown,
+                  };
+                  const creditQuote = quote.credit;
+                  const shown =
+                    purchaseType === "credit" && creditQuote
+                      ? creditQuote
+                      : cashQuote;
+                  return (
+                    <>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setPurchaseType("cash")}
+                          className={`rounded-2xl border p-4 text-right transition-colors ${
+                            purchaseType === "cash"
+                              ? "border-primary-400 bg-primary-light ring-2 ring-primary-100"
+                              : "border-border bg-surface"
+                          }`}
+                        >
+                          <p className="text-body-sm font-semibold text-ink-900">خرید نقدی</p>
+                          <p className="mt-2 text-heading-2 text-primary-dark">{formatToman(cashQuote.total_price)}</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPurchaseType("credit")}
+                          className={`rounded-2xl border p-4 text-right transition-colors ${
+                            purchaseType === "credit"
+                              ? "border-primary-400 bg-primary-light ring-2 ring-primary-100"
+                              : "border-border bg-surface"
+                          }`}
+                        >
+                          <p className="text-body-sm font-semibold text-ink-900">خرید اعتباری</p>
+                          <p className="mt-2 text-heading-2 text-primary-dark">
+                            {creditQuote ? formatToman(creditQuote.total_price) : "محاسبه هنگام ثبت"}
+                          </p>
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <BreakdownRow label="کم‌مصرف" item={shown.pricing_breakdown.off_peak} />
+                        <BreakdownRow label="میان‌مصرف" item={shown.pricing_breakdown.mid_peak} />
+                        <BreakdownRow label="پرمصرف" item={shown.pricing_breakdown.peak} />
+                      </div>
+                      <div className="flex items-center justify-between border-t border-border pt-4">
+                        <span className="text-body font-semibold text-ink-900">مبلغ قابل پرداخت</span>
+                        <span className="text-heading-2 text-primary-dark">
+                          {purchaseType === "credit" && !creditQuote
+                            ? "—"
+                            : formatToman(shown.total_price)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {confirmError && <p className="text-body-sm text-danger">{confirmError}</p>}
+                {creditSuccess && <p className="text-body-sm text-success">{creditSuccess}</p>}
 
-                <Button onClick={handleConfirmPurchase} disabled={confirming || !!redirecting} className="w-full">
-                  {confirming ? "در حال ثبت سفارش..." : "تایید و خرید"}
+                <Button
+                  onClick={handleConfirmPurchase}
+                  disabled={confirming || (purchaseType === "cash" && !!redirecting)}
+                  className="w-full"
+                >
+                  {confirming
+                    ? purchaseType === "credit"
+                      ? "در حال ثبت درخواست..."
+                      : "در حال ثبت سفارش..."
+                    : purchaseType === "credit"
+                      ? "ثبت درخواست اعتبار"
+                      : "تأیید و ادامه خرید"}
                 </Button>
               </>
             ) : (
-              <p className="text-body-sm text-ink-500">
-                مقادیر مصرف را وارد کرده و روی «دریافت قیمت» بزنید تا جزئیات و مبلغ نهایی نمایش داده شود.
-              </p>
+              <>
+                {creditSuccess && <p className="text-body-sm text-success">{creditSuccess}</p>}
+                <p className="text-body-sm text-ink-500">
+                  مقادیر مصرف را وارد کرده و روی «دریافت قیمت» بزنید تا جزئیات و مبلغ نهایی نمایش داده شود.
+                </p>
+              </>
             )}
           </Card>
         </div>

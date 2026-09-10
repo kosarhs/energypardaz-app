@@ -130,6 +130,21 @@ _Nothing pending in this file yet. Add new work here first._
 
 ---
 
+## 2026-09-10 — Frontend: credit purchase submits a credit request
+
+**Requested:** Confirming «خرید اعتباری» must call `POST /purchase/credit-requests` instead of creating an order and redirecting to the payment gateway.
+
+**Done:**
+- Cash confirm still uses `createOrder` → `payOrder` → redirect.
+- Credit confirm calls `createCreditRequest` with kWh and period fields, then shows a success message and resets the kWh/quote form. No payment, no gateway redirect.
+- Button labels: «تأیید و ادامه خرید» vs «ثبت درخواست اعتبار».
+
+**How to verify:** Get a quote, choose خرید اعتباری, submit. Success message appears; no redirect. Cash path still goes to the gateway.
+
+**Files / modules:** `frontend/app/purchase/page.tsx`, `frontend/lib/api.ts`
+
+---
+
 ## 2026-09-10 — Purchase continue-payment and cancel in order history
 
 **Requested:** Connect «ادامه پرداخت» and «ثبت ناموفق و کنسل کردن عملیات» to the current purchase workflow without changing pricing or payment architecture.
