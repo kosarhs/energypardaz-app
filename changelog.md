@@ -130,6 +130,36 @@ _Nothing pending in this file yet. Add new work here first._
 
 ---
 
+## 2026-09-10 — Frontend: credit purchase submits a credit request
+
+**Requested:** Confirming «خرید اعتباری» must call `POST /purchase/credit-requests` instead of creating an order and redirecting to the payment gateway.
+
+**Done:**
+- Cash confirm still uses `createOrder` → `payOrder` → redirect.
+- Credit confirm calls `createCreditRequest` with kWh and period fields, then shows a success message and resets the kWh/quote form. No payment, no gateway redirect.
+- Button labels: «تأیید و ادامه خرید» vs «ثبت درخواست اعتبار».
+
+**How to verify:** Get a quote, choose خرید اعتباری, submit. Success message appears; no redirect. Cash path still goes to the gateway.
+
+**Files / modules:** `frontend/app/purchase/page.tsx`, `frontend/lib/api.ts`
+
+---
+
+## 2026-09-10 — Purchase continue-payment and cancel in order history
+
+**Requested:** Connect «ادامه پرداخت» and «ثبت ناموفق و کنسل کردن عملیات» to the current purchase workflow without changing pricing or payment architecture.
+
+**Done:**
+- `POST /purchase/orders/{id}/continue-payment` resumes the latest pending PaymentTransaction (no new row).
+- `POST /purchase/orders/{id}/cancel` cancels draft/pending_payment/failed orders without touching transactions; paid stays paid.
+- `/purchase` history: continue for draft/failed/pending; cancel for pending; no actions for paid/cancelled. Mock confirm stays DEV-only.
+
+**How to verify:** Create order and pay → history «ادامه پرداخت» redirects with the same gateway URL. Cancel sets «لغو‌شده» and hides pay. Paid orders show no pay/cancel.
+
+**Files / modules:** `backend/app/modules/purchase/router.py`, `frontend/app/purchase/page.tsx`, `frontend/lib/api.ts`, `backend/tests/test_purchase_endpoints.py`
+
+---
+
 ## Chronological delivery log
 
 ### 2025–2026 — Phase 0: scaffolding

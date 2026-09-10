@@ -11,10 +11,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import block_mock_payment_endpoint, get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
 from app.modules.integrations.payment_gateway import get_payment_gateway
+from app.modules.integrations.payment_gateway.config import resolve_zarinpal_urls
 from app.modules.integrations.payment_gateway.zarinpal import (
     PaymentConfigError,
     PaymentGatewayError,
@@ -140,6 +142,30 @@ def _has_other_pending_transaction(
     )
 
     return transaction_id is not None
+
+
+def _latest_pending_order_transaction(
+    db: Session,
+    order_id: uuid.UUID,
+) -> PaymentTransaction | None:
+    return db.scalar(
+        select(PaymentTransaction)
+        .where(
+            PaymentTransaction.related_type == PaymentRelatedType.order_payment,
+            PaymentTransaction.related_id == order_id,
+            PaymentTransaction.status == PaymentTransactionStatus.pending,
+        )
+        .order_by(PaymentTransaction.created_at.desc())
+    )
+
+
+def _redirect_url_for_existing_attempt(
+    order_id: uuid.UUID,
+    gateway_ref: str,
+) -> str:
+    if (settings.PAYMENT_GATEWAY or "").strip().lower() == "zarinpal":
+        return f"{resolve_zarinpal_urls().startpay_base_url}/{gateway_ref}"
+    return f"https://fake-payment-gateway.local/pay/{order_id}"
 
 
 @router.post("/quote", response_model=PurchaseQuoteOut)
@@ -307,6 +333,83 @@ def pay_order(
         redirect_url=redirect_url,
         message="Order marked as pending payment.",
     )
+
+
+@router.post("/orders/{order_id}/continue-payment", response_model=OrderPayOut)
+def continue_order_payment(
+    order_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OrderPayOut:
+    """
+    Resume the latest pending payment attempt. Does not create a new
+    PaymentTransaction or a new gateway Authority.
+    """
+    order = _get_owned_order_or_404(db, order_id, current_user.id)
+
+    if order.status != OrderStatus.pending_payment:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Only pending_payment orders can continue payment "
+                f"(current status: {order.status.value})."
+            ),
+        )
+
+    pending_transaction = _latest_pending_order_transaction(db, order.id)
+    if pending_transaction is None or not pending_transaction.gateway_ref:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No pending payment attempt is available to continue.",
+        )
+
+    return OrderPayOut(
+        redirect_url=_redirect_url_for_existing_attempt(
+            order.id,
+            pending_transaction.gateway_ref,
+        ),
+        message="Resuming existing payment attempt.",
+    )
+
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderOut)
+def cancel_order(
+    order_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Order:
+    """
+    Cancel an unpaid order. PaymentTransaction rows are left unchanged.
+    """
+    order = _get_owned_order_or_404(db, order_id, current_user.id)
+
+    if order.status == OrderStatus.cancelled:
+        return order
+
+    if order.status == OrderStatus.paid:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A paid order cannot be cancelled.",
+        )
+
+    if order.status not in (
+        OrderStatus.draft,
+        OrderStatus.pending_payment,
+        OrderStatus.failed,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Only draft, pending_payment, or failed orders can be cancelled "
+                f"(current status: {order.status.value})."
+            ),
+        )
+
+    order.status = OrderStatus.cancelled
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    return order
 
 
 @router.post(

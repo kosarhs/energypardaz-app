@@ -323,6 +323,8 @@ export interface PricingBreakdown {
 export interface PurchaseQuote {
   total_price: string;
   pricing_breakdown: PricingBreakdown;
+  cash?: { total_price: string; pricing_breakdown: PricingBreakdown };
+  credit?: { total_price: string; pricing_breakdown: PricingBreakdown };
 }
 
 export function getPurchaseQuote(
@@ -330,6 +332,26 @@ export function getPurchaseQuote(
   payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string }
 ): Promise<PurchaseQuote> {
   return authSend("/purchase/quote", accessToken, "POST", payload);
+}
+
+export type CreditRequestStatus = "pending_review";
+
+export interface CreditRequest {
+  id: string;
+  status: string;
+}
+
+export function createCreditRequest(
+  accessToken: string,
+  payload: {
+    off_peak_kwh: string;
+    mid_peak_kwh: string;
+    peak_kwh: string;
+    period_start: string;
+    period_end: string;
+  }
+): Promise<CreditRequest> {
+  return authSend("/purchase/credit-requests", accessToken, "POST", payload);
 }
 
 export type OrderStatus = "draft" | "pending_payment" | "paid" | "failed" | "cancelled";
@@ -370,6 +392,17 @@ export function getOrders(accessToken: string): Promise<Order[]> {
 
 export function payOrder(accessToken: string, orderId: string): Promise<{ redirect_url: string; message: string }> {
   return authSend(`/purchase/orders/${orderId}/pay`, accessToken, "POST");
+}
+
+export function continueOrderPayment(
+  accessToken: string,
+  orderId: string
+): Promise<{ redirect_url: string; message: string }> {
+  return authSend(`/purchase/orders/${orderId}/continue-payment`, accessToken, "POST");
+}
+
+export function cancelOrder(accessToken: string, orderId: string): Promise<Order> {
+  return authSend(`/purchase/orders/${orderId}/cancel`, accessToken, "POST");
 }
 
 export function mockConfirmPayment(

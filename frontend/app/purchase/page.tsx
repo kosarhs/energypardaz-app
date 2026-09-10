@@ -23,6 +23,9 @@ import {
   mockConfirmPayment,
   type Order,
   payOrder,
+  continueOrderPayment,
+  cancelOrder,
+  createCreditRequest,
   type PurchaseQuote,
 } from "@/lib/api";
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
@@ -46,6 +49,8 @@ const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
   failed: "danger",
   cancelled: "danger",
 };
+
+const SHOW_MOCK_PAYMENT_TOOLS = process.env.NODE_ENV !== "production";
 
 /** Returns today's date as a Gregorian "YYYY-MM-DD" string using LOCAL time
  *  (not UTC) so users near a day boundary never see tomorrow's date. */
@@ -87,8 +92,11 @@ export default function PurchasePage() {
 
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [creditSuccess, setCreditSuccess] = useState<string | null>(null);
+  const [purchaseType, setPurchaseType] = useState<"cash" | "credit">("cash");
   const [redirecting, setRedirecting] = useState<string | null>(null);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<{ id: string; message: string } | null>(null);
 
   useEffect(() => {
     const token = getAccessToken();
@@ -154,6 +162,7 @@ export default function PurchasePage() {
     e.preventDefault();
     setQuoteError(null);
     setConfirmError(null);
+    setCreditSuccess(null);
 
     const off = Number(kwhValues.off_peak_kwh);
     const mid = Number(kwhValues.mid_peak_kwh);
@@ -180,6 +189,7 @@ export default function PurchasePage() {
   async function handleConfirmPurchase() {
     if (!quote) return;
     setConfirmError(null);
+    setCreditSuccess(null);
 
     if (periodEnd < periodStart) {
       setConfirmError("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.");
@@ -191,6 +201,23 @@ export default function PurchasePage() {
 
     setConfirming(true);
     try {
+      if (purchaseType === "credit") {
+        await createCreditRequest(token, {
+          off_peak_kwh: kwhValues.off_peak_kwh,
+          mid_peak_kwh: kwhValues.mid_peak_kwh,
+          peak_kwh: kwhValues.peak_kwh,
+          period_start: periodStart,
+          period_end: periodEnd,
+        });
+        setCreditSuccess("درخواست اعتبار ثبت شد و در انتظار بررسی است.");
+        setOffPeak("");
+        setMidPeak("");
+        setPeak("");
+        setQuote(null);
+        setPurchaseType("cash");
+        return;
+      }
+
       const order = await createOrder(token, {
         bill_id: selectedBillId || null,
         ...kwhValues,
@@ -213,6 +240,49 @@ export default function PurchasePage() {
     }
   }
 
+  async function handleContinuePayment(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      const { redirect_url } =
+        order.status === "pending_payment"
+          ? await continueOrderPayment(token, order.id)
+          : await payOrder(token, order.id);
+      const refreshed = await getOrders(token);
+      setOrders(refreshed);
+      setRedirecting(redirect_url);
+      window.location.href = redirect_url;
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  }
+
+  async function handleCancelOrder(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      await cancelOrder(token, order.id);
+      const refreshed = await getOrders(token);
+      setOrders(refreshed);
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  }
+
   async function handleMockResolve(order: Order, status: "paid" | "failed") {
     const token = getAccessToken();
     if (!token) return;
@@ -221,7 +291,10 @@ export default function PurchasePage() {
       const updated = await mockConfirmPayment(token, order.id, status);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
     } catch (err) {
-      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
     } finally {
       setResolvingOrderId(null);
     }
@@ -369,26 +442,87 @@ export default function PurchasePage() {
             <CardHeader title="جزئیات قیمت" description="پس از دریافت قیمت، ریز محاسبات اینجا نمایش داده می‌شود." />
             {quote ? (
               <>
-                <div className="flex flex-col gap-2">
-                  <BreakdownRow label="کم‌مصرف" item={quote.pricing_breakdown.off_peak} />
-                  <BreakdownRow label="میان‌مصرف" item={quote.pricing_breakdown.mid_peak} />
-                  <BreakdownRow label="پرمصرف" item={quote.pricing_breakdown.peak} />
-                </div>
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <span className="text-body font-semibold text-ink-900">مبلغ قابل پرداخت</span>
-                  <span className="text-heading-2 text-primary-dark">{formatToman(quote.total_price)}</span>
-                </div>
+                {(() => {
+                  const cashQuote = quote.cash ?? {
+                    total_price: quote.total_price,
+                    pricing_breakdown: quote.pricing_breakdown,
+                  };
+                  const creditQuote = quote.credit;
+                  const shown =
+                    purchaseType === "credit" && creditQuote
+                      ? creditQuote
+                      : cashQuote;
+                  return (
+                    <>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setPurchaseType("cash")}
+                          className={`rounded-2xl border p-4 text-right transition-colors ${
+                            purchaseType === "cash"
+                              ? "border-primary-400 bg-primary-light ring-2 ring-primary-100"
+                              : "border-border bg-surface"
+                          }`}
+                        >
+                          <p className="text-body-sm font-semibold text-ink-900">خرید نقدی</p>
+                          <p className="mt-2 text-heading-2 text-primary-dark">{formatToman(cashQuote.total_price)}</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPurchaseType("credit")}
+                          className={`rounded-2xl border p-4 text-right transition-colors ${
+                            purchaseType === "credit"
+                              ? "border-primary-400 bg-primary-light ring-2 ring-primary-100"
+                              : "border-border bg-surface"
+                          }`}
+                        >
+                          <p className="text-body-sm font-semibold text-ink-900">خرید اعتباری</p>
+                          <p className="mt-2 text-heading-2 text-primary-dark">
+                            {creditQuote ? formatToman(creditQuote.total_price) : "محاسبه هنگام ثبت"}
+                          </p>
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <BreakdownRow label="کم‌مصرف" item={shown.pricing_breakdown.off_peak} />
+                        <BreakdownRow label="میان‌مصرف" item={shown.pricing_breakdown.mid_peak} />
+                        <BreakdownRow label="پرمصرف" item={shown.pricing_breakdown.peak} />
+                      </div>
+                      <div className="flex items-center justify-between border-t border-border pt-4">
+                        <span className="text-body font-semibold text-ink-900">مبلغ قابل پرداخت</span>
+                        <span className="text-heading-2 text-primary-dark">
+                          {purchaseType === "credit" && !creditQuote
+                            ? "—"
+                            : formatToman(shown.total_price)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 {confirmError && <p className="text-body-sm text-danger">{confirmError}</p>}
+                {creditSuccess && <p className="text-body-sm text-success">{creditSuccess}</p>}
 
-                <Button onClick={handleConfirmPurchase} disabled={confirming || !!redirecting} className="w-full">
-                  {confirming ? "در حال ثبت سفارش..." : "تایید و خرید"}
+                <Button
+                  onClick={handleConfirmPurchase}
+                  disabled={confirming || (purchaseType === "cash" && !!redirecting)}
+                  className="w-full"
+                >
+                  {confirming
+                    ? purchaseType === "credit"
+                      ? "در حال ثبت درخواست..."
+                      : "در حال ثبت سفارش..."
+                    : purchaseType === "credit"
+                      ? "ثبت درخواست اعتبار"
+                      : "تأیید و ادامه خرید"}
                 </Button>
               </>
             ) : (
-              <p className="text-body-sm text-ink-500">
-                مقادیر مصرف را وارد کرده و روی «دریافت قیمت» بزنید تا جزئیات و مبلغ نهایی نمایش داده شود.
-              </p>
+              <>
+                {creditSuccess && <p className="text-body-sm text-success">{creditSuccess}</p>}
+                <p className="text-body-sm text-ink-500">
+                  مقادیر مصرف را وارد کرده و روی «دریافت قیمت» بزنید تا جزئیات و مبلغ نهایی نمایش داده شود.
+                </p>
+              </>
             )}
           </Card>
         </div>
@@ -425,34 +559,67 @@ export default function PurchasePage() {
                       </td>
                       <td className="px-6 py-4 text-body-sm text-ink-500">{formatDateTime(order.created_at)}</td>
                       <td className="px-6 py-4">
-                        {order.status === "pending_payment" ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "paid")}
-                              className="gap-1 text-success hover:border-success hover:bg-success/10"
-                            >
-                              <Check size={14} />
-                              تایید پرداخت (آزمایشی)
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "failed")}
-                              className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
-                            >
-                              <X size={14} />
-                              ثبت ناموفق
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-caption text-ink-300">—</span>
-                        )}
+                        <div className="flex flex-col items-start gap-2">
+                          {(order.status === "pending_payment" ||
+                            order.status === "draft" ||
+                            order.status === "failed") && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={resolvingOrderId === order.id || !!redirecting}
+                                onClick={() => handleContinuePayment(order)}
+                              >
+                                ادامه پرداخت
+                              </Button>
+                              {order.status === "pending_payment" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={resolvingOrderId === order.id || !!redirecting}
+                                  onClick={() => handleCancelOrder(order)}
+                                  className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                                >
+                                  <X size={14} />
+                                  ثبت ناموفق و کنسل کردن عملیات
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                          {SHOW_MOCK_PAYMENT_TOOLS && order.status === "pending_payment" && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "paid")}
+                                className="gap-1 text-success hover:border-success hover:bg-success/10"
+                              >
+                                <Check size={14} />
+                                تایید پرداخت (آزمایشی)
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "failed")}
+                                className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                              >
+                                <X size={14} />
+                                ثبت ناموفق
+                              </Button>
+                            </div>
+                          )}
+                          {(order.status === "paid" || order.status === "cancelled") && (
+                            <span className="text-caption text-ink-300">—</span>
+                          )}
+                          {orderActionError?.id === order.id && (
+                            <p className="text-caption text-danger">{orderActionError.message}</p>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
