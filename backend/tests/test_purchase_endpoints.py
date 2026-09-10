@@ -233,3 +233,64 @@ def test_cannot_confirm_another_users_order_payment(api: TestClient, auth_header
         f"/purchase/orders/{order_id}/mock-confirm-payment", json={"status": "paid"}, headers=auth_headers_b
     )
     assert confirm.status_code == 404
+
+
+def test_continue_payment_reuses_pending_transaction(api: TestClient, auth_headers: dict) -> None:
+    order_id = _create_and_pay_order(api, auth_headers)
+    first = api.post(f"/purchase/orders/{order_id}/pay", headers=auth_headers)
+    assert first.status_code == 409
+
+    resumed = api.post(f"/purchase/orders/{order_id}/continue-payment", headers=auth_headers)
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["redirect_url"].startswith("https://")
+
+    txns = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert len(txns) == 1
+    assert txns[0]["status"] == "pending"
+
+
+def test_continue_payment_rejects_draft_and_cancelled(api: TestClient, auth_headers: dict) -> None:
+    created = api.post(
+        "/purchase/orders",
+        json={
+            "off_peak_kwh": 1,
+            "mid_peak_kwh": 0,
+            "peak_kwh": 0,
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=auth_headers,
+    )
+    draft_id = created.json()["id"]
+    assert api.post(f"/purchase/orders/{draft_id}/continue-payment", headers=auth_headers).status_code == 409
+
+    pending_id = _create_and_pay_order(api, auth_headers)
+    api.post(f"/purchase/orders/{pending_id}/cancel", headers=auth_headers)
+    assert api.post(f"/purchase/orders/{pending_id}/continue-payment", headers=auth_headers).status_code == 409
+    assert api.post(f"/purchase/orders/{pending_id}/pay", headers=auth_headers).status_code == 409
+
+
+def test_cancel_pending_does_not_mutate_transactions(api: TestClient, auth_headers: dict) -> None:
+    order_id = _create_and_pay_order(api, auth_headers)
+    before = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert before and before[0]["status"] == "pending"
+
+    cancelled = api.post(f"/purchase/orders/{order_id}/cancel", headers=auth_headers)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+    after = [t for t in api.get("/transactions", headers=auth_headers).json() if t["related_id"] == order_id]
+    assert len(after) == 1
+    assert after[0]["status"] == "pending"
+    assert after[0]["gateway_ref"] == before[0]["gateway_ref"]
+
+
+def test_cancel_rejects_paid_and_other_users_order(
+    api: TestClient, auth_headers: dict, auth_headers_b: dict
+) -> None:
+    paid_id = _create_and_pay_order(api, auth_headers)
+    api.post(f"/purchase/orders/{paid_id}/mock-confirm-payment", json={"status": "paid"}, headers=auth_headers)
+    assert api.post(f"/purchase/orders/{paid_id}/cancel", headers=auth_headers).status_code == 409
+
+    other_id = _create_and_pay_order(api, auth_headers)
+    assert api.post(f"/purchase/orders/{other_id}/cancel", headers=auth_headers_b).status_code == 404

@@ -23,6 +23,8 @@ import {
   mockConfirmPayment,
   type Order,
   payOrder,
+  continueOrderPayment,
+  cancelOrder,
   type PurchaseQuote,
 } from "@/lib/api";
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
@@ -46,6 +48,8 @@ const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
   failed: "danger",
   cancelled: "danger",
 };
+
+const SHOW_MOCK_PAYMENT_TOOLS = process.env.NODE_ENV !== "production";
 
 /** Returns today's date as a Gregorian "YYYY-MM-DD" string using LOCAL time
  *  (not UTC) so users near a day boundary never see tomorrow's date. */
@@ -89,6 +93,7 @@ export default function PurchasePage() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<{ id: string; message: string } | null>(null);
 
   useEffect(() => {
     const token = getAccessToken();
@@ -213,6 +218,49 @@ export default function PurchasePage() {
     }
   }
 
+  async function handleContinuePayment(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      const { redirect_url } =
+        order.status === "pending_payment"
+          ? await continueOrderPayment(token, order.id)
+          : await payOrder(token, order.id);
+      const refreshed = await getOrders(token);
+      setOrders(refreshed);
+      setRedirecting(redirect_url);
+      window.location.href = redirect_url;
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  }
+
+  async function handleCancelOrder(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+    setOrderActionError(null);
+    setResolvingOrderId(order.id);
+    try {
+      await cancelOrder(token, order.id);
+      const refreshed = await getOrders(token);
+      setOrders(refreshed);
+    } catch (err) {
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  }
+
   async function handleMockResolve(order: Order, status: "paid" | "failed") {
     const token = getAccessToken();
     if (!token) return;
@@ -221,7 +269,10 @@ export default function PurchasePage() {
       const updated = await mockConfirmPayment(token, order.id, status);
       setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
     } catch (err) {
-      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+      setOrderActionError({
+        id: order.id,
+        message: err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null),
+      });
     } finally {
       setResolvingOrderId(null);
     }
@@ -425,34 +476,67 @@ export default function PurchasePage() {
                       </td>
                       <td className="px-6 py-4 text-body-sm text-ink-500">{formatDateTime(order.created_at)}</td>
                       <td className="px-6 py-4">
-                        {order.status === "pending_payment" ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "paid")}
-                              className="gap-1 text-success hover:border-success hover:bg-success/10"
-                            >
-                              <Check size={14} />
-                              تایید پرداخت (آزمایشی)
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={resolvingOrderId === order.id}
-                              onClick={() => handleMockResolve(order, "failed")}
-                              className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
-                            >
-                              <X size={14} />
-                              ثبت ناموفق
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-caption text-ink-300">—</span>
-                        )}
+                        <div className="flex flex-col items-start gap-2">
+                          {(order.status === "pending_payment" ||
+                            order.status === "draft" ||
+                            order.status === "failed") && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={resolvingOrderId === order.id || !!redirecting}
+                                onClick={() => handleContinuePayment(order)}
+                              >
+                                ادامه پرداخت
+                              </Button>
+                              {order.status === "pending_payment" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={resolvingOrderId === order.id || !!redirecting}
+                                  onClick={() => handleCancelOrder(order)}
+                                  className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                                >
+                                  <X size={14} />
+                                  ثبت ناموفق و کنسل کردن عملیات
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                          {SHOW_MOCK_PAYMENT_TOOLS && order.status === "pending_payment" && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "paid")}
+                                className="gap-1 text-success hover:border-success hover:bg-success/10"
+                              >
+                                <Check size={14} />
+                                تایید پرداخت (آزمایشی)
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resolvingOrderId === order.id}
+                                onClick={() => handleMockResolve(order, "failed")}
+                                className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+                              >
+                                <X size={14} />
+                                ثبت ناموفق
+                              </Button>
+                            </div>
+                          )}
+                          {(order.status === "paid" || order.status === "cancelled") && (
+                            <span className="text-caption text-ink-300">—</span>
+                          )}
+                          {orderActionError?.id === order.id && (
+                            <p className="text-caption text-danger">{orderActionError.message}</p>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
