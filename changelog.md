@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-09-18 — Purchase page cash 404 and credit errors
+
+**Requested:** Find and fix the cash-purchase HTTP 404 on «خرید برق», keep the cash pay workflow, submit credit via `POST /purchase/credit-requests`, and show real Persian API errors (including encoding).
+
+**Done:**
+- Cash confirm now sends `purchase_type: "cash"` and only a real UUID `bill_id` (empty selection is JSON `null`, never a garbage id).
+- Credit confirm calls `POST /purchase/credit-requests` and does not create an order or redirect to a gateway.
+- Purchase API errors are mapped to clear Persian (bill/order/credit/gateway/pending request). Unknown errors show `خطای {status}: {message}` instead of a blank generic line.
+- Backend `POST /purchase/orders` accepts the frontend `purchase_type` field without changing the orders table.
+
+**How to verify:** Login → quote → خرید نقدی without a bill → confirm → order 201 then pay 200 and redirect. خرید اعتباری → credit request or a readable 409 if one is already pending.
+
+**Files / modules:** `frontend/app/purchase/page.tsx`, `frontend/lib/api.ts`, `frontend/lib/errors.ts`, `backend/app/modules/purchase/schemas.py`, `backend/tests/test_purchase_endpoints.py`
+
+---
+
 ## How to update this file
 
 1. When you start a new piece of work, add a short bullet under `[Unreleased]` describing the intent.

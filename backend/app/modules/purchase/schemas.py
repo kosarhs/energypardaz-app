@@ -35,6 +35,10 @@ class PurchaseQuoteOut(BaseModel):
 
 class OrderCreateIn(BaseModel):
     bill_id: UUID | None = None
+    # Optional for older clients; current frontend sends cash vs credit.
+    # This backend only creates cash orders here — credit uses /credit-requests
+    # when that route exists. Extra/unknown fields stay ignored (Pydantic default).
+    purchase_type: str | None = None
     off_peak_kwh: Decimal = Field(ge=0)
     mid_peak_kwh: Decimal = Field(ge=0)
     peak_kwh: Decimal = Field(ge=0)
@@ -46,6 +50,8 @@ class OrderCreateIn(BaseModel):
         _ensure_at_least_one_positive(self.off_peak_kwh, self.mid_peak_kwh, self.peak_kwh)
         if self.period_end < self.period_start:
             raise ValueError("period_end cannot be before period_start.")
+        if self.purchase_type is not None and self.purchase_type not in ("cash", "credit"):
+            raise ValueError("purchase_type must be 'cash' or 'credit'.")
         return self
 
 

@@ -52,11 +52,42 @@ const KNOWN_MESSAGES: Record<string, string> = {
     "ارسال پیامک کد تأیید با مشکل مواجه شد. لطفاً چند لحظه دیگر دوباره تلاش کنید.",
   "Unable to start the payment. Please try again in a moment.":
     "شروع فرآیند پرداخت با مشکل مواجه شد. لطفاً چند لحظه دیگر دوباره تلاش کنید.",
+  "Not found.": "مورد درخواستی یافت نشد.",
+  "Not Found": "مورد درخواستی یافت نشد.",
+  "Credit account not found.": "حساب اعتباری یافت نشد.",
+  "Credit limit exceeded.": "سقف اعتبار کافی نیست.",
 };
 
 const GENERIC_FALLBACK = "مشکلی رخ داد. لطفاً دوباره تلاش کنید.";
 
+const PERSIAN_CHAR = /[\u0600-\u06FF]/;
+
 export function toPersianMessage(message: string | undefined | null): string {
   if (!message) return GENERIC_FALLBACK;
-  return KNOWN_MESSAGES[message] ?? GENERIC_FALLBACK;
+  const exact = KNOWN_MESSAGES[message];
+  if (exact) return exact;
+  if (PERSIAN_CHAR.test(message)) return message;
+
+  const lower = message.toLowerCase();
+  if (lower.includes("bill not found")) return KNOWN_MESSAGES["Bill not found."];
+  if (lower.includes("order not found")) return KNOWN_MESSAGES["Order not found."];
+  if (lower.includes("credit account") && lower.includes("not found")) {
+    return KNOWN_MESSAGES["Credit account not found."];
+  }
+  if (lower.includes("credit limit")) return KNOWN_MESSAGES["Credit limit exceeded."];
+  if (lower.includes("pending") && lower.includes("credit")) {
+    return "یک درخواست اعتبار در حال بررسی دارید.";
+  }
+  if (lower.includes("unable to start the payment")) {
+    return KNOWN_MESSAGES["Unable to start the payment. Please try again in a moment."];
+  }
+
+  return GENERIC_FALLBACK;
+}
+
+export function formatApiError(status: number, message: string | undefined | null): string {
+  const mapped = toPersianMessage(message);
+  if (mapped !== GENERIC_FALLBACK) return mapped;
+  if (message && message.trim()) return `خطای ${status}: ${message}`;
+  return `خطای ${status}: ${GENERIC_FALLBACK}`;
 }

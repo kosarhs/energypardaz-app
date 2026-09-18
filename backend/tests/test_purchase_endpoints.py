@@ -63,6 +63,31 @@ def test_create_order_list_and_fetch_it(api: TestClient, auth_headers: dict) -> 
     assert fetched.json()["total_price"] == "1500.00"
 
 
+def test_create_order_accepts_frontend_cash_payload_and_pay_is_not_404(api: TestClient, auth_headers: dict) -> None:
+    """Same JSON the purchase page sends for cash (purchase_type + null bill_id)."""
+    created = api.post(
+        "/purchase/orders",
+        json={
+            "bill_id": None,
+            "purchase_type": "cash",
+            "off_peak_kwh": "10",
+            "mid_peak_kwh": "0",
+            "peak_kwh": "0",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    order = created.json()
+    assert order.get("id")
+    assert order["status"] == "draft"
+
+    pay = api.post(f"/purchase/orders/{order['id']}/pay", headers=auth_headers)
+    assert pay.status_code == 200, pay.text
+    assert pay.json()["redirect_url"].startswith("https://")
+
+
 def test_cannot_fetch_another_users_order(api: TestClient, auth_headers: dict, auth_headers_b: dict) -> None:
     created = api.post(
         "/purchase/orders",

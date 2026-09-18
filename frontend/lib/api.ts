@@ -20,6 +20,17 @@ function extractErrorMessage(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0];
+      if (typeof first === "string") return first;
+      if (first && typeof first === "object" && "msg" in first) {
+        const loc = Array.isArray((first as { loc?: unknown }).loc)
+          ? (first as { loc: unknown[] }).loc.filter((p) => p !== "body").join(".")
+          : "";
+        const msg = String((first as { msg: unknown }).msg);
+        return loc ? `${loc}: ${msg}` : msg;
+      }
+    }
   }
   return `Request failed with status ${status}`;
 }
@@ -323,6 +334,8 @@ export interface PricingBreakdown {
 export interface PurchaseQuote {
   total_price: string;
   pricing_breakdown: PricingBreakdown;
+  cash?: { total_price: string; pricing_breakdown: PricingBreakdown };
+  credit?: { total_price: string; pricing_breakdown: PricingBreakdown };
 }
 
 export function getPurchaseQuote(
@@ -330,6 +343,24 @@ export function getPurchaseQuote(
   payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string }
 ): Promise<PurchaseQuote> {
   return authSend("/purchase/quote", accessToken, "POST", payload);
+}
+
+export interface CreditRequest {
+  id: string;
+  status: string;
+}
+
+export function createCreditRequest(
+  accessToken: string,
+  payload: {
+    off_peak_kwh: string;
+    mid_peak_kwh: string;
+    peak_kwh: string;
+    period_start: string;
+    period_end: string;
+  }
+): Promise<CreditRequest> {
+  return authSend("/purchase/credit-requests", accessToken, "POST", payload);
 }
 
 export type OrderStatus = "draft" | "pending_payment" | "paid" | "failed" | "cancelled";
@@ -354,6 +385,7 @@ export function createOrder(
   accessToken: string,
   payload: {
     bill_id?: string | null;
+    purchase_type: "cash" | "credit";
     off_peak_kwh: string;
     mid_peak_kwh: string;
     peak_kwh: string;
