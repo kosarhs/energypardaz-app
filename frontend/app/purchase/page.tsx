@@ -85,6 +85,7 @@ export default function PurchasePage() {
   const [peak, setPeak] = useState("");
   const [green, setGreen] = useState("");
   const [uninterruptible, setUninterruptible] = useState("");
+  const [greenEligibility, setGreenEligibility] = useState<number | null>(null);
   const [periodStart, setPeriodStart] = useState(firstOfMonthIso());
   const [periodEnd, setPeriodEnd] = useState(todayIso());
 
@@ -176,6 +177,9 @@ export default function PurchasePage() {
     const pk = Number(kwhValues.peak_kwh);
     const gr = Number(kwhValues.green_kwh);
     const un = Number(kwhValues.uninterruptible_kwh);
+    if (off + mid + pk > 1000 && gr <= 0) {
+  setGreenEligibility((off + mid + pk - 1000) * 0.04);
+}
     if ((off <= 0 && mid <= 0 && pk <= 0 && gr <= 0 && un <= 0) || off < 0 || mid < 0 || pk < 0 || gr < 0 || un < 0) {
       setQuoteError("حداقل یکی از مقادیر مصرف را بیشتر از صفر وارد کنید.");
       return;
@@ -324,6 +328,62 @@ export default function PurchasePage() {
         </div>
       }
     >
+    {greenEligibility !== null && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="w-full max-w-md rounded-2xl border border-border bg-white p-6 shadow-xl">
+      <div className="mb-5 flex items-start justify-between gap-4">
+        <div>
+          <div className="mb-1 text-lg font-semibold text-ink-900">
+            اطلاع درباره برق سبز
+          </div>
+          <p className="text-body-sm text-ink-500">
+            بر اساس میزان مصرف برق عادی شما
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setGreenEligibility(null)}
+          className="rounded-lg p-2 text-ink-400 transition hover:bg-surface hover:text-ink-700"
+          aria-label="بستن"
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="rounded-xl bg-surface p-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+            <Zap size={22} />
+          </div>
+
+          <div>
+            <p className="text-body-sm text-ink-500">
+              مقدار برق سبز مشمول
+            </p>
+            <p className="text-xl font-bold text-ink-900">
+              {formatNumber(greenEligibility)} کیلووات‌ساعت
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <p className="mt-4 text-body-sm leading-7 text-ink-600">
+        با توجه به اینکه مصرف برق عادی شما بیشتر از ۱۰۰۰ کیلووات‌ساعت است،
+        بخشی از مصرف شما طبق مقررات مشمول برق سبز می‌شود.
+      </p>
+
+      <Button
+        type="button"
+        className="mt-6 w-full"
+        onClick={() => setGreenEligibility(null)}
+      >
+        متوجه شدم
+      </Button>
+    </div>
+  </div>
+)}
+
       <div className="flex flex-col gap-6">
       {purchaseRates && (
   <div className="mb-6 overflow-x-auto rounded-xl border border-border bg-white">
@@ -381,9 +441,20 @@ export default function PurchasePage() {
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-               <Input label="کم‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} onChange={(e) => { setOffPeak(e.target.value); clearQuote(); }} />
-               <Input label="میان‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} onChange={(e) => { setMidPeak(e.target.value); clearQuote(); }} />
-               <Input label="اوج‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} onChange={(e) => { setPeak(e.target.value); clearQuote(); }} />
+               <Input label="کم‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} onChange={(e) => {
+  setOffPeak(e.target.value);
+  clearQuote();
+}} />
+
+<Input label="میان‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} onChange={(e) => {
+  setMidPeak(e.target.value);
+  clearQuote();
+}} />
+
+<Input label="اوج‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} onChange={(e) => {
+  setPeak(e.target.value);
+  clearQuote();
+}} />
                <Input label="برق سبز (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
                <Input label="برق قطع‌نشو (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={uninterruptible} onChange={(e) => { setUninterruptible(e.target.value); clearQuote(); }} />
              </div>
