@@ -1,6 +1,6 @@
 /**
  * Single source of truth for the customer/staff split described in spec
- * §10's role table. Every page-level guard (`useCustomerGuard`,
+ * ??10's role table. Every page-level guard (`useCustomerGuard`,
  * `useAdminGuard`) and every nav-visibility check in the admin shell reads
  * from here, so the three places a role could be checked (customer pages,
  * admin pages, admin nav) never drift out of sync with each other.
@@ -60,7 +60,7 @@ export function redirectStaffAwayFromCustomerPage(
  * department in a dropdown), but the full "Departments management" PAGE
  * (create/rename departments) below is still `super_admin`-only, matching
  * what the user asked to see in the nav. Same idea for "Finance": the spec
- * (§10) never gave `dept_admin` a finance permission and there's no such
+ * (??10) never gave `dept_admin` a finance permission and there's no such
  * per-user flag in the data model to check, so - rather than invent one -
  * finance stays `super_admin`-only here, consistent with the backend's
  * actual enforcement (`admin/router.py`'s `SUPER_ADMIN_ONLY`).
@@ -82,17 +82,20 @@ export const AdminPermission = {
   reports: (role: UserRole) => role === "dept_admin" || role === "super_admin",
   /** `/admin/settings` - system settings, `super_admin` only. */
   settings: (role: UserRole) => role === "super_admin",
-  /** `/admin/notifications/campaigns` - matches the backend's `CAMPAIGN_ADMIN_ROLES` (notifications/admin_router.py) exactly - spec §10 addendum. */
+  /** `/admin/notifications/campaigns` - matches the backend's `CAMPAIGN_ADMIN_ROLES` (notifications/admin_router.py) exactly - spec ??10 addendum. */
   notifications: (role: UserRole) => role === "dept_admin" || role === "super_admin",
   /** `/admin/customers` - Customer 360; dept_admin sees own-department customers, super_admin sees all. */
   customers: (role: UserRole) => role === "dept_admin" || role === "super_admin",
+  creditRequests: (role: UserRole) => role === "dept_admin" || role === "super_admin",
 } as const;
 
 export const ROLE_HOME_LABEL: Record<UserRole, string> = {
-  customer: "پیشخوان مشتری",
-  org_staff: "پیشخوان مشتری",
-  org_approver: "پیشخوان مشتری",
-  support_agent: "پنل کارکنان",
-  dept_admin: "پنل کارکنان",
-  super_admin: "پنل کارکنان",
+  customer: "مشتری",
+  org_staff: "کارمند سازمان",
+  org_approver: "تأییدکننده سازمان",
+  support_agent: "کارشناس پشتیبانی",
+  dept_admin: "مدیر بخش",
+  super_admin: "مدیر ارشد",
 };
+
+

@@ -30,6 +30,26 @@ class ProformaCreateIn(BaseModel):
         return self
 
 
+class ProformaQuoteItemIn(BaseModel):
+    kwh: Decimal = Field(ge=0)
+    rate: Decimal = Field(ge=0)
+    subtotal: Decimal = Field(ge=0)
+
+
+class ProformaQuoteBreakdownIn(BaseModel):
+    off_peak: ProformaQuoteItemIn
+    mid_peak: ProformaQuoteItemIn
+    peak: ProformaQuoteItemIn
+    green: ProformaQuoteItemIn
+    uninterruptible: ProformaQuoteItemIn
+    total: Decimal = Field(ge=0)
+
+
+class ProformaQuotePdfIn(BaseModel):
+    purchase_type: str = Field(pattern="^(cash|credit)$")
+    total_price: Decimal = Field(gt=0)
+    pricing_breakdown: ProformaQuoteBreakdownIn
+
 class InvoiceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

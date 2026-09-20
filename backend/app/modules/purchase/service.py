@@ -35,3 +35,59 @@ def resolve_order_payment(db: Session, order: Order, new_status: OrderStatus) ->
     db.commit()
     db.refresh(order)
     return order
+
+from decimal import Decimal
+
+from app.modules.purchase.models import CreditRequest, CreditRequestStatus
+from app.modules.purchase.pricing import calculate_purchase_price, get_credit_rates_from_pricing_config
+
+
+def create_credit_request(
+    db: Session,
+    user_id,
+    off_peak_kwh: Decimal,
+    mid_peak_kwh: Decimal,
+    peak_kwh: Decimal,
+    green_kwh: Decimal,
+    uninterruptible_kwh: Decimal,
+    period_start,
+    period_end,
+) -> CreditRequest:
+    (
+        rate_off_peak,
+        rate_mid_peak,
+        rate_peak,
+        rate_green,
+        rate_uninterruptible,
+    ) = get_credit_rates_from_pricing_config(db)
+
+    result = calculate_purchase_price(
+        off_peak_kwh,
+        mid_peak_kwh,
+        peak_kwh,
+        green_kwh,
+        uninterruptible_kwh,
+        rate_off_peak,
+        rate_mid_peak,
+        rate_peak,
+        rate_green,
+        rate_uninterruptible,
+    )
+
+    request = CreditRequest(
+        user_id=user_id,
+        off_peak_kwh=off_peak_kwh,
+        mid_peak_kwh=mid_peak_kwh,
+        peak_kwh=peak_kwh,
+        green_kwh=green_kwh,
+        uninterruptible_kwh=uninterruptible_kwh,
+        period_start=period_start,
+        period_end=period_end,
+        total_price=result.total_price,
+        pricing_breakdown=result.breakdown,
+        status=CreditRequestStatus.pending_review,
+    )
+    db.add(request)
+    db.commit()
+    db.refresh(request)
+    return request

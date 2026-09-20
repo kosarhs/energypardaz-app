@@ -19,7 +19,7 @@ export function Tabs({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cn("flex gap-1 rounded-xl bg-primary-light/50 p-1", className)}>
+    <div role="tablist" className={cn("flex flex-wrap gap-1 rounded-xl bg-primary-light/50 p-1", className)}>
       {items.map((item) => {
         const active = value === item.id;
         return (
@@ -30,7 +30,7 @@ export function Tabs({
             aria-selected={active}
             onClick={() => onChange(item.id)}
             className={cn(
-              "flex-1 rounded-lg py-2 text-body-sm font-medium transition-colors duration-150",
+              "flex-1 rounded-lg px-4 py-2 text-body-sm font-medium transition-colors duration-150 min-w-[110px]",
               active ? "bg-primary text-white shadow-card" : "text-ink-700 hover:text-primary-dark"
             )}
           >

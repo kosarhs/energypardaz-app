@@ -355,39 +355,88 @@ def test_approve_nonexistent_withdrawal_is_404(api: TestClient, super_admin_head
 # ---------------------------------------------------------------------------
 
 
-def test_get_and_update_pricing_config_changes_future_quotes(api: TestClient, auth_headers: dict, super_admin_headers: dict) -> None:
+def test_get_and_update_pricing_config_changes_future_quotes(
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
+) -> None:
     original = api.get("/admin/pricing-config", headers=super_admin_headers)
     assert original.status_code == 200
-    keys = {row["key"] for row in original.json()}
-    assert {"rate_off_peak", "rate_mid_peak", "rate_peak"} <= keys
+    original_rows = {row["key"]: row["value"] for row in original.json()}
+    assert {"rate_off_peak", "rate_mid_peak", "rate_peak"} <= original_rows.keys()
 
-    baseline_quote = api.post(
-        "/purchase/quote", json={"off_peak_kwh": 10, "mid_peak_kwh": 0, "peak_kwh": 0}, headers=auth_headers
-    )
-    assert baseline_quote.json()["total_price"] == "3000.00"  # 10 * 300
+    try:
+        setup = {
+            "rate_off_peak": {"rate": 300, "credit_rate": 330, "unit": "toman_per_kwh"},
+            "rate_mid_peak": {"rate": 450, "credit_rate": 495, "unit": "toman_per_kwh"},
+            "rate_peak": {"rate": 600, "credit_rate": 660, "unit": "toman_per_kwh"},
+        }
+
+        configured = api.patch(
+            "/admin/pricing-config",
+            json={"updates": setup},
+            headers=super_admin_headers,
+        )
+        assert configured.status_code == 200
+
+        baseline_quote = api.post(
+            "/purchase/quote",
+            json={"off_peak_kwh": 10, "mid_peak_kwh": 0, "peak_kwh": 0},
+            headers=auth_headers,
+        )
+        assert baseline_quote.status_code == 200
+        assert baseline_quote.json()["cash"]["total_price"] == "3000.00"
+        assert baseline_quote.json()["credit"]["total_price"] == "3300.00"
+
+        updated = api.patch(
+            "/admin/pricing-config",
+            json={"updates": {"rate_off_peak": {"rate": 350, "credit_rate": 385, "unit": "toman_per_kwh"}}},
+            headers=super_admin_headers,
+        )
+        assert updated.status_code == 200
+
+        changed_row = next(r for r in updated.json() if r["key"] == "rate_off_peak")
+        assert changed_row["value"]["rate"] == 350
+        assert changed_row["value"]["credit_rate"] == 385
+
+        new_quote = api.post(
+            "/purchase/quote",
+            json={"off_peak_kwh": 10, "mid_peak_kwh": 0, "peak_kwh": 0},
+            headers=auth_headers,
+        )
+        assert new_quote.status_code == 200
+        assert new_quote.json()["cash"]["total_price"] == "3500.00"
+        assert new_quote.json()["credit"]["total_price"] == "3850.00"
+
+    finally:
+        restore_updates = {key: value for key, value in original_rows.items() if key in {"rate_off_peak", "rate_mid_peak", "rate_peak"}}
+        restored = api.patch("/admin/pricing-config", json={"updates": restore_updates}, headers=super_admin_headers)
+        assert restored.status_code == 200
+
+def test_admin_pricing_updates_cash_and_credit_quotes(
+    api: TestClient, auth_headers: dict, super_admin_headers: dict
+) -> None:
+    updates = {
+        "rate_off_peak": {"rate": 300, "credit_rate": 330, "unit": "toman_per_kwh"},
+        "rate_mid_peak": {"rate": 450, "credit_rate": 495, "unit": "toman_per_kwh"},
+        "rate_peak": {"rate": 600, "credit_rate": 660, "unit": "toman_per_kwh"},
+    }
 
     updated = api.patch(
         "/admin/pricing-config",
-        json={"updates": {"rate_off_peak": {"rate": 350, "unit": "toman_per_kwh"}}},
+        json={"updates": updates},
         headers=super_admin_headers,
     )
     assert updated.status_code == 200
-    changed_row = next(r for r in updated.json() if r["key"] == "rate_off_peak")
-    assert changed_row["value"]["rate"] == 350
 
-    new_quote = api.post(
-        "/purchase/quote", json={"off_peak_kwh": 10, "mid_peak_kwh": 0, "peak_kwh": 0}, headers=auth_headers
+    quote = api.post(
+        "/purchase/quote",
+        json={"off_peak_kwh": 10, "mid_peak_kwh": 10, "peak_kwh": 10},
+        headers=auth_headers,
     )
-    assert new_quote.json()["total_price"] == "3500.00"  # 10 * 350
+    assert quote.status_code == 200
 
-    # restore so other tests relying on the original 300 rate keep passing
-    api.patch(
-        "/admin/pricing-config",
-        json={"updates": {"rate_off_peak": {"rate": 300, "unit": "toman_per_kwh"}}},
-        headers=super_admin_headers,
-    )
-
-
+    body = quote.json()
+    assert body["cash"]["total_price"] == "13500.00"
+    assert body["credit"]["total_price"] == "14850.00"
 def test_update_pricing_config_rejects_non_numeric_rate(api: TestClient, super_admin_headers: dict) -> None:
     r = api.patch(
         "/admin/pricing-config",
@@ -428,3 +477,38 @@ def test_system_settings_is_super_admin_only(
     assert ok.status_code == 200
     body = ok.json()
     assert {"app_name", "environment", "sms_provider", "payment_gateway", "price_engine_mode"} <= body.keys()
+
+def test_update_pricing_config_supports_credit_rate(
+    api: TestClient, super_admin_headers: dict
+) -> None:
+    before = api.get('/admin/pricing-config', headers=super_admin_headers)
+    assert before.status_code == 200
+    original_row = next(row for row in before.json() if row['key'] == 'rate_off_peak')
+    original_value = original_row['value']
+
+    r = api.patch(
+        '/admin/pricing-config',
+        json={
+            'updates': {
+                'rate_off_peak': {
+                    'rate': 300,
+                    'credit_rate': 330,
+                    'unit': 'toman_per_kwh',
+                }
+            }
+        },
+        headers=super_admin_headers,
+    )
+    assert r.status_code == 200
+
+    row = next(row for row in r.json() if row['key'] == 'rate_off_peak')
+    assert row['value']['rate'] == 300
+    assert row['value']['credit_rate'] == 330
+
+    restore = api.patch(
+        '/admin/pricing-config',
+        json={'updates': {'rate_off_peak': original_value}},
+        headers=super_admin_headers,
+    )
+    assert restore.status_code == 200
+

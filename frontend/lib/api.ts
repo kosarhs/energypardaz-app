@@ -1,3 +1,8 @@
+﻿export interface CreditRequest {
+  phone_number?: string;
+  full_name?: string | null;
+  company_name?: string | null; id: string; off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string; period_start: string; period_end: string; total_price: string; pricing_breakdown: PricingBreakdown; status: string; created_at: string; updated_at: string; }
+
 /**
  * Small, typed wrapper around calls to the backend API.
  *
@@ -185,6 +190,8 @@ export interface ConsumptionHistoryPoint {
   off_peak_kwh: string;
   mid_peak_kwh: string;
   peak_kwh: string;
+  green_kwh: string;
+  uninterruptible_kwh: string;
   total_kwh: string;
 }
 
@@ -317,17 +324,54 @@ export interface PricingBreakdown {
   off_peak: PricingBreakdownItem;
   mid_peak: PricingBreakdownItem;
   peak: PricingBreakdownItem;
+  green: PricingBreakdownItem;
+  uninterruptible: PricingBreakdownItem;
   total: number;
 }
 
-export interface PurchaseQuote {
+export interface PurchasePriceQuote {
   total_price: string;
   pricing_breakdown: PricingBreakdown;
 }
 
+export interface PurchaseQuote {
+  cash: PurchasePriceQuote;
+  credit: PurchasePriceQuote;
+  green_eligibility_kwh: string;
+
+}
+export interface PurchaseRates {
+  off_peak: string;
+  mid_peak: string;
+  peak: string;
+  green: string;
+  uninterruptible: string;
+}
+
+export function getPurchaseRates(accessToken: string): Promise<PurchaseRates> {
+  return authGet("/purchase/rates", accessToken);
+}
+
+export async function fetchQuoteProformaExcelBlob(accessToken: string, payload: { purchase_type: "cash" | "credit"; total_price: string; pricing_breakdown: PricingBreakdown }): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/invoices/proforma/quote-excel`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new ApiError(0, "Network error");
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Request failed with status ${response.status}`);
+  }
+  return response.blob();
+}
+
 export function getPurchaseQuote(
   accessToken: string,
-  payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string }
+  payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string; green_kwh: string; uninterruptible_kwh: string }
 ): Promise<PurchaseQuote> {
   return authSend("/purchase/quote", accessToken, "POST", payload);
 }
@@ -340,8 +384,11 @@ export interface Order {
   off_peak_kwh: string;
   mid_peak_kwh: string;
   peak_kwh: string;
+  green_kwh: string;
+  uninterruptible_kwh: string;
   period_start: string;
   period_end: string;
+  purchase_type: "cash" | "credit";
   total_price: string;
   pricing_breakdown: PricingBreakdown;
   status: OrderStatus;
@@ -350,20 +397,26 @@ export interface Order {
   updated_at: string;
 }
 
+export function createCreditRequest(accessToken: string, payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string; green_kwh: string; uninterruptible_kwh: string; period_start: string; period_end: string }): Promise<CreditRequest> {
+  return authSend("/purchase/credit-requests", accessToken, "POST", payload);
+}
+
 export function createOrder(
   accessToken: string,
   payload: {
-    bill_id?: string | null;
+    bill_id: string | null;
+    purchase_type: "cash" | "credit";
     off_peak_kwh: string;
     mid_peak_kwh: string;
     peak_kwh: string;
+    green_kwh: string;
+    uninterruptible_kwh: string;
     period_start: string;
     period_end: string;
-  }
+  },
 ): Promise<Order> {
   return authSend("/purchase/orders", accessToken, "POST", payload);
 }
-
 export function getOrders(accessToken: string): Promise<Order[]> {
   return authGet("/purchase/orders", accessToken);
 }
@@ -505,7 +558,7 @@ export interface Ticket {
 
 export interface TicketDetail extends Ticket {
   /** Display name of the ticket owner (customer). Built by the backend from
-   *  full_name → username → phone_number. Used by staff to label customer
+   *  full_name ط·آ£ط¢آ¢ط£آ¢أ¢â€ڑآ¬ط¢آ ط£آ¢أ¢â€ڑآ¬أ¢â€‍آ¢ username ط·آ£ط¢آ¢ط£آ¢أ¢â€ڑآ¬ط¢آ ط£آ¢أ¢â€ڑآ¬أ¢â€‍آ¢ phone_number. Used by staff to label customer
    *  messages in the conversation view. Customers only see their own ticket,
    *  so showing this to them is safe (they already know their own name). */
   user_display_name: string;
@@ -964,7 +1017,7 @@ export function getSystemSettings(accessToken: string): Promise<SystemSettings> 
 }
 
 // ---------------------------------------------------------------------------
-// Customer 360 — types and API client functions
+// Customer 360 ط·آ£ط¢آ¢ط£آ¢أ¢â‚¬ع‘ط¢آ¬ط£آ¢أ¢â€ڑآ¬أ¢â‚¬إ’ types and API client functions
 // ---------------------------------------------------------------------------
 
 /** Minimal customer row for the list view. */
@@ -981,7 +1034,7 @@ export interface AdminCustomerSummary {
   updated_at: string;
 }
 
-/** Full safe profile — never contains password_hash or auth credentials. */
+/** Full safe profile ط·آ£ط¢آ¢ط£آ¢أ¢â‚¬ع‘ط¢آ¬ط£آ¢أ¢â€ڑآ¬أ¢â‚¬إ’ never contains password_hash or auth credentials. */
 export interface AdminCustomerProfile {
   id: string;
   phone_number: string;
@@ -1064,3 +1117,78 @@ export function getAdminCustomerBills(accessToken: string, customerId: string): 
 export function getAdminCustomerTickets(accessToken: string, customerId: string): Promise<AdminTicket[]> {
   return authGet(`/admin/customers/${customerId}/tickets`, accessToken);
 }
+
+
+
+export function getAdminCreditRequests(accessToken: string): Promise<CreditRequest[]> {
+  return authGet("/admin/credit-requests", accessToken);
+}
+
+
+export interface CreditAccount {
+  has_account: boolean;
+  credit_limit: string;
+  credit_used: string;
+  credit_remaining: string;
+  current_debt: string;
+  overdue_debt: string;
+  next_due_date: string | null;
+  latest_request_status: string | null;
+}
+
+export interface AdminCustomerCreditRequest {
+  id: string;
+  off_peak_kwh: string;
+  mid_peak_kwh: string;
+  peak_kwh: string;
+  period_start: string;
+  period_end: string;
+  total_price: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminCustomerCreditDebt {
+  id: string;
+  order_id: string;
+  amount: string;
+  purchase_date: string;
+  due_date: string;
+  status: string;
+  settled_at: string | null;
+  delay_days: number;
+}
+
+export interface AdminCustomerCredit {
+  has_account: boolean;
+  credit_account_id: string | null;
+  credit_limit: string;
+  repayment_days: number | null;
+  credit_used: string;
+  credit_remaining: string;
+  current_debt: string;
+  overdue_debt: string;
+  next_due_date: string | null;
+  requests: AdminCustomerCreditRequest[];
+  debts: AdminCustomerCreditDebt[];
+}
+
+export interface AdminCreditRequestAction {
+  id: string;
+  status: string;
+  credit_limit: string;
+  repayment_days: number | null;
+  message: string;
+}
+
+export function getCreditAccount(accessToken: string): Promise<CreditAccount> { return authGet("/purchase/credit-account", accessToken); }
+export function getAdminCustomerCredit(accessToken: string, customerId: string): Promise<AdminCustomerCredit> { return authGet(`/admin/customers/${customerId}/credit`, accessToken); }
+export function updateAdminCustomerCredit(accessToken: string, customerId: string, payload: { credit_limit: string; repayment_days: number }): Promise<AdminCustomerCredit> { return authSend(`/admin/customers/${customerId}/credit`, accessToken, "PATCH", payload); }
+export function approveAdminCreditRequest(accessToken: string, requestId: string, payload: { credit_limit: string; repayment_days: number; note?: string | null }): Promise<AdminCreditRequestAction> { return authSend(`/admin/credit-requests/${requestId}/approve`, accessToken, "POST", payload); }
+export function rejectAdminCreditRequest(accessToken: string, requestId: string, note?: string | null): Promise<AdminCreditRequestAction> { const query = note ? `?note=${encodeURIComponent(note)}` : ""; return authSend(`/admin/credit-requests/${requestId}/reject${query}`, accessToken, "POST"); }
+
+
+
+
+

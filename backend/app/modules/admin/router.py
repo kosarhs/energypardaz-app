@@ -1,3 +1,4 @@
+from uuid import UUID
 """
 Admin endpoints - spec §7 ("Admin") and §8 ("Admin Panel").
 
@@ -62,6 +63,14 @@ from app.modules.admin.export import (
 from app.modules.admin.models import AuditLog
 from app.modules.admin.reports import compute_sales_report, compute_support_report, day_end, day_start
 from app.modules.admin.schemas import (
+    AdminCreditRequestApproveIn,
+    AdminCreditRequestActionOut,
+    AdminCreditRequestDetailOut,
+    AdminCreditRequestOut,
+    AdminCustomerCreditOut,
+    AdminCustomerCreditRequestOut,
+    AdminCustomerCreditDebtOut,
+    AdminCustomerCreditUpdateIn,
     AdminPaymentTransactionOut,
     AdminTicketOut,
     AdminTicketUpdateIn,
@@ -80,7 +89,7 @@ from app.modules.admin.schemas import (
     SalesReportOut,
     SupportReportOut,
     SystemSettingsOut,
-)
+ )
 from app.modules.bills.models import Bill
 from app.modules.bills.schemas import BillOut
 from app.modules.dashboard.schemas import ConsumptionHistoryPoint
@@ -93,7 +102,7 @@ from app.modules.dashboard.service import (
 )
 from app.modules.invoices.models import Invoice
 from app.modules.invoices.schemas import InvoiceOut
-from app.modules.purchase.models import Order
+from app.modules.purchase.models import CreditAccount, CreditDebt, CreditDebtStatus, CreditRequest, CreditRequestStatus, Order
 from app.modules.purchase.schemas import OrderOut
 from app.modules.wallet.schemas import WalletOut, WalletTransactionOut
 from app.modules.wallet.service import get_or_create_wallet
@@ -126,7 +135,7 @@ STAFF_ROLES_FOR_DEPARTMENT = (UserRole.support_agent, UserRole.dept_admin)
 #   - customer:                   "owned by this department" (Customer 360 ownership)
 # org_staff, org_approver, super_admin deliberately excluded.
 DEPARTMENT_ELIGIBLE_ROLES = (*STAFF_ROLES_FOR_DEPARTMENT, UserRole.customer)
-KNOWN_RATE_KEYS = {"rate_off_peak", "rate_mid_peak", "rate_peak"}
+KNOWN_RATE_KEYS = {"rate_off_peak", "rate_mid_peak", "rate_peak", "rate_green", "rate_uninterruptible"}
 
 
 def _require_ticket_department_access(current_admin: User, ticket: Ticket, target_department_id: uuid.UUID | None = None) -> None:
@@ -519,6 +528,41 @@ def list_customer_bills(
     )
 
 
+@router.get("/customers/{customer_id}/credit", response_model=AdminCustomerCreditOut)
+def get_customer_credit(customer_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(require_role(*CUSTOMER_360_ROLES))):
+    customer = _get_customer_or_404(db, customer_id, current_user)
+    account = db.scalar(select(CreditAccount).where(CreditAccount.user_id == customer.id))
+    requests = db.scalars(select(CreditRequest).where(CreditRequest.user_id == customer.id).order_by(CreditRequest.created_at.desc())).all()
+    if not account:
+        return AdminCustomerCreditOut(has_account=False, credit_account_id=None, credit_limit=Decimal("0"), repayment_days=None, credit_used=Decimal("0"), credit_remaining=Decimal("0"), current_debt=Decimal("0"), overdue_debt=Decimal("0"), next_due_date=None, requests=[AdminCustomerCreditRequestOut.model_validate(x) for x in requests], debts=[])
+    debts = db.scalars(select(CreditDebt).where(CreditDebt.credit_account_id == account.id).order_by(CreditDebt.created_at.desc())).all()
+    current_debt = sum((x.amount for x in debts if x.status == CreditDebtStatus.unpaid), Decimal("0"))
+    overdue_debt = sum((x.amount for x in debts if x.status == CreditDebtStatus.overdue), Decimal("0"))
+    credit_used = current_debt + overdue_debt
+    open_debts = [x for x in debts if x.status in (CreditDebtStatus.unpaid, CreditDebtStatus.overdue)]
+    next_due_date = min((x.due_date for x in open_debts), default=None)
+    return AdminCustomerCreditOut(has_account=True, credit_account_id=account.id, credit_limit=account.credit_limit, repayment_days=account.repayment_days, credit_used=credit_used, credit_remaining=max(account.credit_limit - credit_used, Decimal("0")), current_debt=current_debt, overdue_debt=overdue_debt, next_due_date=next_due_date, requests=[AdminCustomerCreditRequestOut.model_validate(x) for x in requests], debts=[AdminCustomerCreditDebtOut.model_validate(x) for x in debts])
+
+
+@router.patch("/customers/{customer_id}/credit", response_model=AdminCustomerCreditOut)
+def update_customer_credit(customer_id: UUID, payload: AdminCustomerCreditUpdateIn, db: Session = Depends(get_db), current_user: User = Depends(require_role(*CUSTOMER_360_ROLES))):
+    customer = _get_customer_or_404(db, customer_id, current_user)
+    account = db.scalar(select(CreditAccount).where(CreditAccount.user_id == customer.id).with_for_update())
+    if not account:
+        raise HTTPException(status_code=404, detail="credit_account_not_found")
+    debts = db.scalars(select(CreditDebt).where(CreditDebt.credit_account_id == account.id, CreditDebt.status.in_([CreditDebtStatus.unpaid, CreditDebtStatus.overdue]))).all()
+    credit_used = sum((x.amount for x in debts), Decimal("0"))
+    if payload.credit_limit < credit_used:
+        raise HTTPException(status_code=409, detail="credit_limit_cannot_be_less_than_credit_used")
+    old_limit, old_days = account.credit_limit, account.repayment_days
+    account.credit_limit, account.repayment_days = payload.credit_limit, payload.repayment_days
+    changes = {}
+    if old_limit != account.credit_limit: changes["credit_limit"] = {"from": str(old_limit), "to": str(account.credit_limit)}
+    if old_days != account.repayment_days: changes["repayment_days"] = {"from": old_days, "to": account.repayment_days}
+    if changes:
+        record_audit_log(db, actor_user_id=current_user.id, action="credit_account.update", entity_type="credit_account", entity_id=account.id, meta={"customer_id": str(customer.id), "changes": changes})
+    db.commit()
+    return get_customer_credit(customer_id, db, current_user)
 @router.get("/customers/{customer_id}/tickets", response_model=list[AdminTicketOut])
 def list_customer_tickets(
     customer_id: uuid.UUID,
@@ -1078,3 +1122,137 @@ def export_support_report(
         media_type=_EXPORT_MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="support_report.{format}"'},
     )
+
+@router.get("/credit-requests", response_model=list[AdminCreditRequestOut])
+def list_credit_requests(
+    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        select(CreditRequest, User)
+        .join(User, User.id == CreditRequest.user_id)
+        .order_by(CreditRequest.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": request.id,
+            "user_id": request.user_id,
+            "phone_number": user.phone_number,
+            "full_name": user.full_name,
+            "company_name": user.company_name,
+            "off_peak_kwh": request.off_peak_kwh,
+            "mid_peak_kwh": request.mid_peak_kwh,
+            "peak_kwh": request.peak_kwh,
+            "period_start": request.period_start,
+            "period_end": request.period_end,
+            "total_price": request.total_price,
+            "pricing_breakdown": request.pricing_breakdown,
+            "status": request.status.value,
+            "created_at": request.created_at,
+            "updated_at": request.updated_at,
+        }
+        for request, user in rows
+    ]
+
+@router.get("/credit-requests/{request_id}", response_model=AdminCreditRequestDetailOut)
+def get_credit_request(
+    request_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+) -> AdminCreditRequestDetailOut:
+    row = db.execute(
+        select(CreditRequest, User)
+        .join(User, User.id == CreditRequest.user_id)
+        .where(CreditRequest.id == request_id)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Credit request not found")
+    request, user = row
+    account = db.execute(
+        select(CreditAccount).where(CreditAccount.user_id == user.id)
+    ).scalar_one_or_none()
+    return {
+        "id": request.id,
+        "user_id": request.user_id,
+        "phone_number": user.phone_number,
+        "full_name": user.full_name,
+        "company_name": user.company_name,
+        "off_peak_kwh": request.off_peak_kwh,
+        "mid_peak_kwh": request.mid_peak_kwh,
+        "peak_kwh": request.peak_kwh,
+        "period_start": request.period_start,
+        "period_end": request.period_end,
+        "total_price": request.total_price,
+        "pricing_breakdown": request.pricing_breakdown,
+        "status": request.status.value,
+        "created_at": request.created_at,
+        "updated_at": request.updated_at,
+        "national_id_or_reg": user.national_id_or_reg,
+        "username": user.username,
+        "credit_limit": account.credit_limit if account else Decimal("0"),
+        "has_credit_account": account is not None,
+    }
+
+
+@router.post("/credit-requests/{request_id}/approve", response_model=AdminCreditRequestActionOut)
+def approve_credit_request(
+    request_id: uuid.UUID,
+    payload: AdminCreditRequestApproveIn,
+    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+) -> AdminCreditRequestActionOut:
+    row = db.execute(
+        select(CreditRequest, User)
+        .join(User, User.id == CreditRequest.user_id)
+        .where(CreditRequest.id == request_id)
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Credit request not found")
+    request, user = row
+    if request.status != CreditRequestStatus.pending_review:
+        raise HTTPException(status_code=409, detail="Credit request is already resolved")
+    account = db.execute(
+        select(CreditAccount).where(CreditAccount.user_id == user.id)
+    ).scalar_one_or_none()
+    if account is None:
+        account = CreditAccount(
+            user_id=user.id,
+            credit_limit=payload.credit_limit,
+            repayment_days=payload.repayment_days,
+        )
+        db.add(account)
+    else:
+        account.credit_limit = payload.credit_limit
+        account.repayment_days = payload.repayment_days
+    request.status = CreditRequestStatus.approved
+    db.commit()
+    return {
+        "id": request.id,
+        "status": request.status.value,
+        "credit_limit": payload.credit_limit,
+        "repayment_days": payload.repayment_days,
+        "message": "Credit request approved",
+    }
+
+
+@router.post("/credit-requests/{request_id}/reject", response_model=AdminCreditRequestActionOut)
+def reject_credit_request(
+    request_id: uuid.UUID,
+    current_admin: User = Depends(require_role(*ADMIN_ROLES)),
+    db: Session = Depends(get_db),
+    note: str | None = Query(default=None, max_length=1000),
+) -> AdminCreditRequestActionOut:
+    request = db.get(CreditRequest, request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="Credit request not found")
+    if request.status != CreditRequestStatus.pending_review:
+        raise HTTPException(status_code=409, detail="Credit request is already resolved")
+    request.status = CreditRequestStatus.rejected
+    db.commit()
+    return {
+        "id": request.id,
+        "status": request.status.value,
+        "credit_limit": Decimal("0"),
+        "repayment_days": None,
+        "message": note or "Credit request rejected",
+    }

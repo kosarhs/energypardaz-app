@@ -12,21 +12,34 @@ from app.core.config import settings
 from app.modules.integrations.payment_gateway import zarinpal as zarinpal_module
 
 
-def test_quote_with_10_10_10_kwh_equals_exactly_13500_toman(api: TestClient, auth_headers: dict) -> None:
+def test_quote_with_10_10_10_kwh_returns_cash_and_credit_quotes(
+    api: TestClient, auth_headers: dict
+) -> None:
     r = api.post(
         "/purchase/quote",
         json={"off_peak_kwh": 10, "mid_peak_kwh": 10, "peak_kwh": 10},
         headers=auth_headers,
     )
+
     assert r.status_code == 200
     body = r.json()
-    assert body["total_price"] == "13500.00"
-    assert body["pricing_breakdown"] == {
+
+    assert body["cash"]["total_price"] == "13500.00"
+    assert body["cash"]["pricing_breakdown"] == {
         "off_peak": {"kwh": 10, "rate": 300, "subtotal": 3000},
         "mid_peak": {"kwh": 10, "rate": 450, "subtotal": 4500},
         "peak": {"kwh": 10, "rate": 600, "subtotal": 6000},
         "total": 13500,
     }
+
+    assert body["credit"]["total_price"] == "14850.00"
+    assert body["credit"]["pricing_breakdown"] == {
+        "off_peak": {"kwh": 10, "rate": 330, "subtotal": 3300},
+        "mid_peak": {"kwh": 10, "rate": 495, "subtotal": 4950},
+        "peak": {"kwh": 10, "rate": 660, "subtotal": 6600},
+        "total": 14850,
+    }
+
 
 
 def test_quote_rejects_all_zero_consumption(api: TestClient, auth_headers: dict) -> None:
@@ -233,3 +246,25 @@ def test_cannot_confirm_another_users_order_payment(api: TestClient, auth_header
         f"/purchase/orders/{order_id}/mock-confirm-payment", json={"status": "paid"}, headers=auth_headers_b
     )
     assert confirm.status_code == 404
+
+def test_customer_can_create_credit_purchase_request(api: TestClient, auth_headers: dict) -> None:
+    created = api.post(
+        "/purchase/credit-requests",
+        json={
+            "off_peak_kwh": 10,
+            "mid_peak_kwh": 10,
+            "peak_kwh": 10,
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    request = created.json()
+    assert request["status"] == "pending_review"
+    assert request["total_price"] == "14850.00"
+    assert request["off_peak_kwh"] == "10.000"
+    assert request["mid_peak_kwh"] == "10.000"
+    assert request["peak_kwh"] == "10.000"
+
+

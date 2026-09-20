@@ -27,6 +27,7 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import { Tabs } from "@/components/ui/Tabs";
 import {
   type AdminCustomerProfile,
+  type AdminCustomerCredit,
   type AdminTicket,
   type Bill,
   type ConsumptionHistoryPoint,
@@ -39,6 +40,7 @@ import {
   type WalletTransaction,
   ApiError,
   getAdminCustomer,
+  getAdminCustomerCredit,
   getAdminCustomerBills,
   getAdminCustomerConsumption,
   getAdminCustomerInvoices,
@@ -48,6 +50,7 @@ import {
   getAdminCustomerTransactions,
   getAdminCustomerWallet,
   getAdminCustomerWalletTransactions,
+  updateAdminCustomerCredit,
   getDepartments,
   updateAdminUser,
 } from "@/lib/api";
@@ -58,14 +61,15 @@ import { AdminPermission } from "@/lib/roles";
 import { useAdminGuard } from "@/lib/useAdminGuard";
 
 const TABS = [
-  { id: "profile",      label: "پروفایل" },
-  { id: "consumption",  label: "مصرف برق" },
-  { id: "orders",       label: "خریدها" },
-  { id: "wallet",       label: "کیف پول" },
-  { id: "transactions", label: "تراکنش‌ها" },
-  { id: "invoices",     label: "فاکتورها" },
-  { id: "bills",        label: "قبض‌ها" },
-  { id: "tickets",      label: "تیکت‌ها" },
+  { id: "profile", label: "\u067e\u0631\u0648\u0641\u0627\u06cc\u0644" },
+  { id: "consumption", label: "\u0645\u0635\u0631\u0641 \u0628\u0631\u0642" },
+  { id: "orders", label: "\u062e\u0631\u06cc\u062f\u0647\u0627" },
+  { id: "wallet", label: "\u06a9\u06cc\u0641 \u067e\u0648\u0644" },
+  { id: "transactions", label: "\u062a\u0631\u0627\u06a9\u0646\u0634\u200c\u0647\u0627" },
+  { id: "invoices", label: "\u0641\u0627\u06a9\u062a\u0648\u0631\u0647\u0627" },
+  { id: "bills", label: "\u0642\u0628\u0636\u200c\u0647\u0627" },
+  { id: "tickets", label: "\u062a\u06cc\u06a9\u062a\u200c\u0647\u0627" },
+  { id: "credit", label: "\u0627\u0639\u062a\u0628\u0627\u0631" },
 ];
 
 const ORDER_STATUS_LABEL: Record<Order["status"], string> = {
@@ -138,6 +142,12 @@ export default function CustomerDetailPage() {
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [bills, setBills] = useState<Bill[] | null>(null);
   const [tickets, setTickets] = useState<AdminTicket[] | null>(null);
+  const [credit, setCredit] = useState<AdminCustomerCredit | null>(null);
+  const [creditLimitInput, setCreditLimitInput] = useState('');
+  const [repaymentDaysInput, setRepaymentDaysInput] = useState('30');
+  const [creditEditLoading, setCreditEditLoading] = useState(false);
+  const [creditEditError, setCreditEditError] = useState<string | null>(null);
+  const [creditEditSuccess, setCreditEditSuccess] = useState<string | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
   const [tabError, setTabError] = useState<string | null>(null);
 
@@ -195,6 +205,7 @@ export default function CustomerDetailPage() {
       invoices:     getAdminCustomerInvoices(token, customerId),
       bills:        getAdminCustomerBills(token, customerId),
       tickets:      getAdminCustomerTickets(token, customerId),
+      credit:       getAdminCustomerCredit(token, customerId),
     };
 
     if (!loaders[activeTab]) return;
@@ -213,6 +224,7 @@ export default function CustomerDetailPage() {
         else if (activeTab === "invoices")     setInvoices(data as Invoice[]);
         else if (activeTab === "bills")        setBills(data as Bill[]);
         else if (activeTab === "tickets")      setTickets(data as AdminTicket[]);
+        else if (activeTab === "credit") { const c = data as AdminCustomerCredit; setCredit(c); setCreditLimitInput(String(c.credit_limit)); setRepaymentDaysInput(String(c.repayment_days)); }
         setLoadedTabs((prev) => new Set(prev).add(activeTab));
       })
       .catch((err) => {
@@ -225,6 +237,28 @@ export default function CustomerDetailPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, me, customerId]);
 
+  async function handleCreditUpdate() {
+    const token = getAccessToken();
+    if (!token || !credit || !credit.has_account) return;
+    setCreditEditLoading(true);
+    setCreditEditError(null);
+    setCreditEditSuccess(null);
+    try {
+      const updated = await updateAdminCustomerCredit(token, customerId, {
+        credit_limit: creditLimitInput,
+        repayment_days: Number(repaymentDaysInput),
+      });
+      setCredit(updated);
+      setCreditLimitInput(String(updated.credit_limit));
+      setRepaymentDaysInput(String(updated.repayment_days));
+      setCreditEditSuccess("\u0627\u0637\u0644\u0627\u0639\u0627\u062a \u0627\u0639\u062a\u0628\u0627\u0631 \u0628\u0627 \u0645\u0648\u0641\u0642\u06cc\u062a \u0628\u0647\u200c\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06cc \u0634\u062f.");
+      setTimeout(() => setCreditEditSuccess(null), 4000);
+    } catch (err) {
+      setCreditEditError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    } finally {
+      setCreditEditLoading(false);
+    }
+  }
   if (guardLoading || initLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center">
@@ -644,6 +678,83 @@ export default function CustomerDetailPage() {
                 </table>
               </div>
             ) : <EmptyState msg="قبضی برای این مشتری ثبت نشده است." />
+          )}
+
+          {/* Credit */}
+          {activeTab === "credit" && !tabLoading && !tabError && (
+            credit ? (
+              <div className="flex flex-col gap-6">
+                {credit.has_account && (
+                  <Card>
+                    <CardHeader title="ویرایش اعتبار مشتری" />
+                    <div className="grid grid-cols-1 gap-4 p-4 pt-0 sm:grid-cols-2">
+                      <label className="flex flex-col gap-2 text-sm">
+                        <span>سقف اعتبار (تومان)</span>
+                        <input type="number" min="1" value={creditLimitInput} onChange={(e) => setCreditLimitInput(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2" />
+                      </label>
+                      <label className="flex flex-col gap-2 text-sm">
+                        <span>مدت بازپرداخت (روز)</span>
+                        <input type="number" min="1" max="3650" value={repaymentDaysInput} onChange={(e) => setRepaymentDaysInput(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2" />
+                      </label>
+                      {creditEditError && <p className="text-sm text-danger sm:col-span-2">{creditEditError}</p>}
+                      {creditEditSuccess && <p className="text-sm text-success sm:col-span-2">{creditEditSuccess}</p>}
+                      <div className="sm:col-span-2">
+                        <Button disabled={creditEditLoading} onClick={handleCreditUpdate}>
+                          {creditEditLoading ? "در حال ذخیره..." : "ذخیره تغییرات"}
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                )}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <KpiCard icon={<WalletIcon size={20} />} label="سقف اعتبار" value={formatToman(credit.credit_limit)} />
+                  <KpiCard icon={<TrendingUp size={20} />} label="اعتبار مصرف‌شده" value={formatToman(credit.credit_used)} />
+                  <KpiCard icon={<PiggyBank size={20} />} label="اعتبار باقی‌مانده" value={formatToman(credit.credit_remaining)} />
+                  <KpiCard icon={<WalletIcon size={20} />} label="بدهی جاری" value={formatToman(credit.current_debt)} />
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Card>
+                    <CardHeader title="وضعیت حساب اعتباری" />
+                    <div className="grid grid-cols-2 gap-4 p-4 pt-0">
+                      <div><span className="text-caption text-ink-500">حساب اعتبار</span><p className="text-body-sm text-ink-900">{credit.has_account ? "فعال" : "ندارد"}</p></div>
+                      <div><span className="text-caption text-ink-500">شناسه حساب</span><p className="text-body-sm font-mono text-ink-900">{credit.credit_account_id ?? "—"}</p></div>
+                      <div><span className="text-caption text-ink-500">بدهی معوق</span><p className="text-body-sm text-danger">{formatToman(credit.overdue_debt)}</p></div>
+                      <div><span className="text-caption text-ink-500">سررسید بعدی</span><p className="text-body-sm text-ink-900">{credit.next_due_date ? formatDate(credit.next_due_date) : "—"}</p></div>
+                    </div>
+                  </Card>
+                </div>
+                <div>
+                  <CardHeader title="درخواست‌های اعتبار" />
+                  {credit.requests.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-right">
+                        <thead className="border-b border-border bg-background"><tr className="text-caption text-ink-500">
+                          <th className="px-4 py-3 font-medium">دوره</th><th className="px-4 py-3 font-medium">مبلغ</th><th className="px-4 py-3 font-medium">وضعیت</th><th className="px-4 py-3 font-medium">تاریخ</th>
+                        </tr></thead>
+                        <tbody className="divide-y divide-border">{credit.requests.map((r) => (
+                          <tr key={r.id}><td className="px-4 py-3 text-body-sm text-ink-700">{formatDate(r.period_start)} تا {formatDate(r.period_end)}</td><td className="px-4 py-3 text-body-sm font-medium">{formatToman(r.total_price)}</td><td className="px-4 py-3"><Badge>{r.status}</Badge></td><td className="px-4 py-3 text-body-sm text-ink-500">{formatDateTime(r.created_at)}</td></tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  ) : <EmptyState msg="درخواست اعتباری برای این مشتری ثبت نشده است." />}
+                </div>
+                <div>
+                  <CardHeader title="بدهی‌ها" />
+                  {credit.debts.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-right">
+                        <thead className="border-b border-border bg-background"><tr className="text-caption text-ink-500">
+                          <th className="px-4 py-3 font-medium">مبلغ</th><th className="px-4 py-3 font-medium">تاریخ خرید</th><th className="px-4 py-3 font-medium">سررسید</th><th className="px-4 py-3 font-medium">وضعیت</th><th className="px-4 py-3 font-medium">تاخیر</th>
+                        </tr></thead>
+                        <tbody className="divide-y divide-border">{credit.debts.map((d) => (
+                          <tr key={d.id}><td className="px-4 py-3 text-body-sm font-medium">{formatToman(d.amount)}</td><td className="px-4 py-3 text-body-sm text-ink-500">{formatDate(d.purchase_date)}</td><td className="px-4 py-3 text-body-sm text-ink-500">{formatDate(d.due_date)}</td><td className="px-4 py-3"><Badge>{d.status}</Badge></td><td className="px-4 py-3 text-body-sm text-ink-700">{formatNumber(d.delay_days)} روز</td></tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  ) : <EmptyState msg="بدهی‌ای برای این مشتری ثبت نشده است." />}
+                </div>
+              </div>
+            ) : <EmptyState msg="اطلاعات اعتبار مشتری در دسترس نیست." />
           )}
 
           {/* Tickets */}

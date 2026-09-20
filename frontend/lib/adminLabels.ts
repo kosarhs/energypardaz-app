@@ -54,6 +54,8 @@ export const PRICING_KEY_LABEL: Record<string, string> = {
   rate_off_peak: "نرخ ساعات کم‌مصرف (Off-Peak)",
   rate_mid_peak: "نرخ ساعات میان‌مصرف (Mid-Peak)",
   rate_peak: "نرخ ساعات پرمصرف (Peak)",
+  rate_green: "نرخ برق سبز (Green)",
+  rate_uninterruptible: "نرخ برق قطع نشو (Uninterruptible)",
 };
 
 export const CAMPAIGN_STATUS_LABEL: Record<CampaignStatus, string> = {

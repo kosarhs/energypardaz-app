@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -29,6 +29,13 @@ from app.db.base import Base
 
 MONEY_TOMAN = Numeric(14, 2)
 ENERGY_KWH = Numeric(12, 3)
+
+
+class PurchaseType(str, enum.Enum):
+    "How the customer chooses to purchase electricity."
+
+    cash = "cash"
+    credit = "credit"
 
 
 class OrderStatus(str, enum.Enum):
@@ -53,12 +60,20 @@ class Order(Base):
     off_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
     mid_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
     peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
+    green_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False, server_default="0")
+    uninterruptible_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False, server_default="0")
 
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
 
     calculated_price: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
     pricing_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+    purchase_type: Mapped[PurchaseType] = mapped_column(
+        SAEnum(PurchaseType, name="purchase_type", native_enum=True),
+        nullable=False,
+        default=PurchaseType.cash,
+    )
 
     status: Mapped[OrderStatus] = mapped_column(
         SAEnum(OrderStatus, name="order_status", native_enum=True),
@@ -100,3 +115,60 @@ class PricingConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+class CreditRequestStatus(str, enum.Enum):
+    pending_review = "pending_review"
+    approved = "approved"
+    rejected = "rejected"
+
+
+class CreditRequest(Base):
+    __tablename__ = "credit_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    off_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
+    mid_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
+    peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
+    green_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False, server_default="0")
+    uninterruptible_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False, server_default="0")
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    total_price: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
+    pricing_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[CreditRequestStatus] = mapped_column(SAEnum(CreditRequestStatus, name="credit_request_status", native_enum=True), nullable=False, default=CreditRequestStatus.pending_review)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class CreditDebtStatus(str, enum.Enum):
+    unpaid = "unpaid"
+    paid = "paid"
+    overdue = "overdue"
+
+
+class CreditAccount(Base):
+    __tablename__ = "credit_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    credit_limit: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
+    repayment_days: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class CreditDebt(Base):
+    __tablename__ = "credit_debts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    credit_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("credit_accounts.id"), nullable=False, index=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("orders.id"), nullable=False, unique=True, index=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
+    purchase_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[CreditDebtStatus] = mapped_column(SAEnum(CreditDebtStatus, name="credit_debt_status", native_enum=True), nullable=False, default=CreditDebtStatus.unpaid)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delay_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

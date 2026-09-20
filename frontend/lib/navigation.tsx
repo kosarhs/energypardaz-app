@@ -25,6 +25,7 @@ export const mainNavItems: SidebarNavItem[] = [
   { label: "قبض‌های من", href: "/bills", icon: <FileText size={18} /> },
   { label: "خرید برق", href: "/purchase", icon: <Zap size={18} /> },
   { label: "کیف پول", href: "/wallet", icon: <Wallet size={18} /> },
+  { label: "اعتبار من", href: "/credit", icon: <Wallet size={18} /> },
   { label: "فاکتورها", href: "/invoices", icon: <Receipt size={18} /> },
   { label: "تراکنش‌ها", href: "/transactions", icon: <ArrowLeftRight size={18} /> },
   { label: "پشتیبانی", href: "/support", icon: <LifeBuoy size={18} /> },
@@ -36,12 +37,13 @@ export const mainNavItems: SidebarNavItem[] = [
  * carries the `AdminPermission` check that decides whether THIS particular
  * role sees it at all. `AdminShell` filters this list against the current
  * user's role before handing it to `<Sidebar>`, so e.g. a `support_agent`
- * never even sees "کاربران"/"مالی"/... in the menu, not just gets blocked
+ * never even sees "??????????????"/"????????"/... in the menu, not just gets blocked
  * from the page.
  */
 export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => boolean })[] = [
   { label: "داشبورد", href: "/admin", icon: <LayoutDashboard size={18} />, permission: AdminPermission.dashboard },
   { label: "پرونده مشتریان", href: "/admin/customers", icon: <ClipboardList size={18} />, permission: AdminPermission.customers },
+  { label: "درخواست‌های اعتباری", href: "/admin/credit-requests", icon: <ClipboardList size={18} />, permission: AdminPermission.creditRequests },
   { label: "درخواست‌های پشتیبانی", href: "/admin/tickets", icon: <Ticket size={18} />, permission: AdminPermission.tickets },
   { label: "کاربران", href: "/admin/users", icon: <Users size={18} />, permission: AdminPermission.users },
   { label: "بخش‌ها", href: "/admin/departments", icon: <Building2 size={18} />, permission: AdminPermission.departments },
@@ -54,5 +56,7 @@ export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => 
     icon: <Megaphone size={18} />,
     permission: AdminPermission.notifications,
   },
-  { label: "تنظیمات سیستم", href: "/admin/settings", icon: <Settings size={18} />, permission: AdminPermission.settings },
+  { label: "تنظیمات", href: "/admin/settings", icon: <Settings size={18} />, permission: AdminPermission.settings },
 ];
+
+

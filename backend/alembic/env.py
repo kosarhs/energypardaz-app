@@ -25,7 +25,7 @@ from app.modules.bills.models import Bill  # noqa: F401
 from app.modules.invoices.models import Invoice  # noqa: F401
 from app.modules.departments.models import Department  # noqa: F401
 from app.modules.notifications.models import Notification  # noqa: F401
-from app.modules.purchase.models import Order, PricingConfig  # noqa: F401
+from app.modules.purchase.models import CreditRequest, Order, PricingConfig  # noqa: F401
 from app.modules.tickets.models import Ticket, TicketMessage  # noqa: F401
 from app.modules.transactions.models import PaymentTransaction  # noqa: F401
 from app.modules.users.models import User  # noqa: F401
@@ -79,3 +79,4 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     run_migrations_online()
+

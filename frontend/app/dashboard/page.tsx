@@ -13,9 +13,11 @@ import { KpiCard } from "@/components/ui/KpiCard";
 import {
   ApiError,
   type ConsumptionHistoryPoint,
+  type CreditAccount,
   type DashboardSummary,
   fetchInvoicePdfBlob,
   getConsumptionHistory,
+  getCreditAccount,
   getDashboardSummary,
   getInvoices,
   getMe,
@@ -84,6 +86,7 @@ interface DashboardData {
   payments: PaymentHistoryPoint[];
   transactions: PaymentTransaction[];
   invoices: Invoice[];
+  credit: CreditAccount;
 }
 
 export default function DashboardPage() {
@@ -104,17 +107,18 @@ export default function DashboardPage() {
 
     async function load() {
       try {
-        const [me, summary, consumption, payments, transactions, invoices] = await Promise.all([
+        const [me, summary, consumption, payments, transactions, invoices, credit] = await Promise.all([
           getMe(token as string),
           getDashboardSummary(token as string),
           getConsumptionHistory(token as string, 6),
           getPaymentHistory(token as string, 6),
           getTransactions(token as string),
           getInvoices(token as string),
+    getCreditAccount(token as string),
         ]);
         if (cancelled) return;
         if (redirectStaffAwayFromCustomerPage(me.role, router)) return;
-        setData({ me, summary, consumption, payments, transactions, invoices });
+        setData({ me, summary, consumption, payments, transactions, invoices, credit });
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -237,6 +241,17 @@ export default function DashboardPage() {
           <KpiCard icon={<TicketIcon size={20} />} label="تیکت‌های باز" value={formatNumber(summary.open_ticket_count)} />
         </div>
 
+        <Card className="mt-6">
+          <CardHeader title="اعتبار من" description="وضعیت اعتبار و بدهی‌های شما" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div><p className="text-body-sm text-ink-500">سقف اعتبار</p><p className="mt-1 font-semibold text-ink-900">{formatToman(data.credit.credit_limit)}</p></div>
+            <div><p className="text-body-sm text-ink-500">اعتبار باقی‌مانده</p><p className="mt-1 font-semibold text-primary-dark">{formatToman(data.credit.credit_remaining)}</p></div>
+            <div><p className="text-body-sm text-ink-500">اعتبار مصرف‌شده</p><p className="mt-1 font-semibold text-ink-900">{formatToman(data.credit.credit_used)}</p></div>
+            <div><p className="text-body-sm text-ink-500">وضعیت درخواست</p><p className="mt-1 font-semibold text-ink-900">{data.credit.latest_request_status==="pending_review"?"در حال بررسی":data.credit.latest_request_status||"ثبت نشده"}</p></div>
+            <div><p className="text-body-sm text-ink-500">بدهی جاری</p><p className="mt-1 font-semibold text-ink-900">{formatToman(data.credit.current_debt)}</p></div>
+            <div><p className="text-body-sm text-ink-500">بدهی معوق</p><p className="mt-1 font-semibold text-red-600">{formatToman(data.credit.overdue_debt)}</p></div>
+          </div>
+        </Card>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader title="روند مصرف" description="مصرف کم‌مصرف، میان‌مصرف و پرمصرف در ۶ ماه اخیر (کیلووات‌ساعت)" />

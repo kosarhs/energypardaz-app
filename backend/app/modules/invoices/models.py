@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
@@ -49,6 +49,7 @@ class Invoice(Base):
     # e.g. "PF-20260716-9E1F2A3B" - never the raw UUID.
     number: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
     amount: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
+    snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[InvoiceStatus] = mapped_column(
         SAEnum(InvoiceStatus, name="invoice_status", native_enum=True),
         nullable=False,

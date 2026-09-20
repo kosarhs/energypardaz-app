@@ -1,0 +1,649 @@
+﻿"use client";
+
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, LogOut, Receipt, X, Zap } from "lucide-react";
+
+import { AppShell } from "@/components/layout/AppShell";
+import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { Card, CardHeader } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { JalaliDatePicker } from "@/components/ui/JalaliDatePicker";
+import {
+  ApiError,
+  type Bill,
+  createOrder,
+  getBills,
+  getMe,
+  getOrders,
+  getPurchaseQuote,
+  logout as apiLogout,
+  type Me,
+  cancelOrder,
+  continueOrderPayment,
+  type Order,
+  payOrder,
+  createCreditRequest,
+  type PurchaseQuote,
+} from "@/lib/api";
+import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
+import { toPersianMessage } from "@/lib/errors";
+import { formatDateTime, formatNumber, formatToman } from "@/lib/format";
+import { mainNavItems } from "@/lib/navigation";
+import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
+
+const STATUS_LABEL: Record<Order["status"], string> = {
+  draft: "ظ¾غŒط´â€Œظ†ظˆغŒط³",
+  pending_payment: "ط¯ط± ط§ظ†طھط¸ط§ط± ظ¾ط±ط¯ط§ط®طھ",
+  paid: "ظ¾ط±ط¯ط§ط®طھâ€Œط´ط¯ظ‡",
+  failed: "ظ†ط§ظ…ظˆظپظ‚",
+  cancelled: "ظ„ط؛ظˆâ€Œط´ط¯ظ‡",
+};
+
+const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
+  draft: "neutral",
+  pending_payment: "warning",
+  paid: "success",
+  failed: "danger",
+  cancelled: "danger",
+};
+
+/** Returns today's date as a Gregorian "YYYY-MM-DD" string using LOCAL time
+ *  (not UTC) so users near a day boundary never see tomorrow's date. */
+function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Returns the first day of the current month as a Gregorian "YYYY-MM-DD"
+ *  string using LOCAL time. */
+function firstOfMonthIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}-01`;
+}
+
+export default function PurchasePage() {
+  const router = useRouter();
+  const [me, setMe] = useState<Me | null>(null);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedBillId, setSelectedBillId] = useState("");
+  const [offPeak, setOffPeak] = useState("");
+  const [midPeak, setMidPeak] = useState("");
+  const [peak, setPeak] = useState("");
+  const [green, setGreen] = useState("");
+  const [uninterruptible, setUninterruptible] = useState("");
+  const [periodStart, setPeriodStart] = useState(firstOfMonthIso());
+  const [periodEnd, setPeriodEnd] = useState(todayIso());
+
+  const [quote, setQuote] = useState<PurchaseQuote | null>(null);
+  const [greenEligibilityModal, setGreenEligibilityModal] = useState(false);
+  const [greenEligibilityKwh, setGreenEligibilityKwh] = useState("0");
+  const greenThresholdReachedRef = useRef(false);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [creditSuccess, setCreditSuccess] = useState<string | null>(null);
+  const [purchaseType, setPurchaseType] = useState<"cash" | "credit">("cash");
+  const [redirecting, setRedirecting] = useState<string | null>(null);
+ 
+
+  useEffect(() => {
+    const token = getAccessToken();
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all([getMe(token), getBills(token), getOrders(token)])
+      .then(([meRes, billsRes, ordersRes]) => {
+        if (cancelled) return;
+        if (redirectStaffAwayFromCustomerPage(meRes.role, router)) return;
+        setMe(meRes);
+        setBills(billsRes.filter((b) => b.is_active));
+        setOrders(ordersRes);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          clearTokens();
+          router.replace("/login");
+          return;
+        }
+        setError("ط¯ط± ط¯ط±غŒط§ظپطھ ط§ط·ظ„ط§ط¹ط§طھ ط®ط·ط§غŒغŒ ط±ط® ط¯ط§ط¯. ظ„ط·ظپط§ظ‹ طµظپط­ظ‡ ط±ط§ ط¯ظˆط¨ط§ط±ظ‡ ط¨ط§ط± ع©ظ†غŒط¯.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  const kwhValues = useMemo(
+  () => ({
+    off_peak_kwh: offPeak || "0",
+    mid_peak_kwh: midPeak || "0",
+    peak_kwh: peak || "0",
+    green_kwh: green || "0",
+    uninterruptible_kwh: uninterruptible || "0",
+  }),
+  [offPeak, midPeak, peak, green, uninterruptible]
+);
+
+  function clearQuote() {
+    if (quote) setQuote(null);
+  }
+
+  async function handleLogout() {
+    const refreshToken = getRefreshToken();
+    if (refreshToken) {
+      try {
+        await apiLogout(refreshToken);
+      } catch {
+        // Logout should never appear to get stuck, even if this call fails.
+      }
+    }
+    clearTokens();
+    router.push("/login");
+  }
+
+
+const handleNormalConsumptionChange = (
+  field: "off" | "mid" | "peak",
+  value: string,
+) => {
+  const nextOff = field === "off" ? value : offPeak;
+  const nextMid = field === "mid" ? value : midPeak;
+  const nextPeak = field === "peak" ? value : peak;
+
+  const total =
+    Number(nextOff || 0) +
+    Number(nextMid || 0) +
+    Number(nextPeak || 0);
+
+  if (total > 1000 && !greenThresholdReachedRef.current) {
+    const requiredGreen = (total - 1000) * 0.04;
+
+    setGreenEligibilityKwh(
+      Number.isInteger(requiredGreen)
+        ? String(requiredGreen)
+        : requiredGreen.toFixed(3).replace(/\.?0+$/, ""),
+    );
+
+    setGreenEligibilityModal(true);
+    greenThresholdReachedRef.current = true;
+  }
+
+  if (total <= 1000) {
+    greenThresholdReachedRef.current = false;
+  }
+};
+  async function handleGetQuote(e: FormEvent) {
+    e.preventDefault();
+    setQuoteError(null);
+    setConfirmError(null);
+
+    const off = Number(kwhValues.off_peak_kwh);
+    const mid = Number(kwhValues.mid_peak_kwh);
+    const pk = Number(kwhValues.peak_kwh);
+    if ((off <= 0 && mid <= 0 && pk <= 0) || off < 0 || mid < 0 || pk < 0) {
+      setQuoteError("ط­ط¯ط§ظ‚ظ„ غŒع©غŒ ط§ط² ظ…ظ‚ط§ط¯غŒط± ظ…طµط±ظپ ط¨ط§غŒط¯ ط¨ط²ط±ع¯â€Œطھط± ط§ط² طµظپط± ط¨ط§ط´ط¯.");
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) return;
+
+    setQuoteLoading(true);
+    try {
+      const result = await getPurchaseQuote(token, kwhValues);
+      setQuote(result);
+    } catch (err) {
+      setQuoteError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    } finally {
+      setQuoteLoading(false);
+    }
+  }
+
+  async function handleConfirmPurchase() {
+    if (!quote) return;
+    setConfirmError(null);
+
+    if (periodEnd < periodStart) {
+      setConfirmError("طھط§ط±غŒط® ظ¾ط§غŒط§ظ† ظ†ظ…غŒâ€Œطھظˆط§ظ†ط¯ ظ‚ط¨ظ„ ط§ط² طھط§ط±غŒط® ط´ط±ظˆط¹ ط¨ط§ط´ط¯.");
+      return;
+    }
+
+    const token = getAccessToken();
+    if (!token) return;
+
+    setConfirming(true);
+    try {
+      if (purchaseType === "credit") {
+        await createCreditRequest(token, {
+          off_peak_kwh: kwhValues.off_peak_kwh,
+          mid_peak_kwh: kwhValues.mid_peak_kwh,
+          peak_kwh: kwhValues.peak_kwh,
+          green_kwh: kwhValues.green_kwh,
+          uninterruptible_kwh: kwhValues.uninterruptible_kwh,
+          period_start: periodStart,
+          period_end: periodEnd,
+        });
+        setCreditSuccess("ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ ï؟½ï؟½ ï؟½ ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½.");
+        setOffPeak("");
+        setMidPeak("");
+        setPeak("");
+        setQuote(null);
+        setPurchaseType("cash");
+        return;
+      }
+      const order = await createOrder(token, {
+      bill_id: selectedBillId || null,
+      purchase_type: "cash",
+      ...kwhValues,
+        period_start: periodStart,
+        period_end: periodEnd,
+      });
+      setOrders((prev) => [order, ...(prev ?? [])]);
+
+      const { redirect_url } = await payOrder(token, order.id);
+      setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? { ...o, status: "pending_payment" } : o)));
+
+      setRedirecting(redirect_url);
+      setTimeout(() => {
+        window.location.href = redirect_url;
+      }, 1500);
+    } catch (err) {
+      setConfirmError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+
+  async function handleContinuePayment(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+
+    setError(null);
+    setRedirecting(order.id);
+
+    try {
+      const { redirect_url } = await continueOrderPayment(token, order.id);
+      window.location.href = redirect_url;
+    } catch (err) {
+      setRedirecting(null);
+      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    }
+  }
+
+  async function handleCancelOrder(order: Order) {
+    const token = getAccessToken();
+    if (!token) return;
+
+    setError(null);
+    setRedirecting(order.id);
+
+    try {
+      const updated = await cancelOrder(token, order.id);
+      setOrders((prev) => (prev ?? []).map((o) => (o.id === order.id ? updated : o)));
+    } catch (err) {
+      setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+    } finally {
+      setRedirecting(null);
+    }
+  }
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <p className="text-body text-ink-500">ط¯ط± ط­ط§ظ„ ط¨ط§ط±ع¯ط°ط§ط±غŒ...</p>
+      </main>
+    );
+  }
+
+  if (error || !me || !orders) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4">
+        <p className="text-body text-danger">{error ?? "ط®ط·ط§غŒ ظ†ط§ظ…ط´ط®طµ."}</p>
+        <Button variant="outline" onClick={() => window.location.reload()}>
+          طھظ„ط§ط´ ط¯ظˆط¨ط§ط±ظ‡
+        </Button>
+      </main>
+    );
+  }
+
+  return (
+<>
+        <Modal
+          open={greenEligibilityModal}
+          onClose={() => setGreenEligibilityModal(false)}
+          title="ط¨ط±ظ‚ ط³ط¨ط²"
+        >
+          <div className="space-y-5 text-center">
+            <Zap className="mx-auto text-primary" size={42} />
+            <p className="text-body text-ink-700">
+              ع©ط§ط±ط¨ط± ع¯ط±ط§ظ…غŒطŒ ط´ظ…ط§ ظ…ظ„ط²ظ… ط¨ظ‡ ط®ط±غŒط¯
+            </p>
+            <p className="text-2xl font-bold text-primary">
+              {formatNumber(greenEligibilityKwh)} ع©غŒظ„ظˆظˆط§طھâ€Œط³ط§ط¹طھ
+            </p>
+            <p className="text-body text-ink-700">
+              ط¨ط±ظ‚ ط³ط¨ط² ظ‡ط³طھغŒط¯.
+            </p>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={() => setGreenEligibilityModal(false)}
+            >
+              ظ…طھظˆط¬ظ‡ ط´ط¯ظ…
+            </Button>
+          </div>
+        </Modal>
+
+
+    <AppShell
+      navItems={mainNavItems}
+      breadcrumb={<span>ط®ط±غŒط¯ ط¨ط±ظ‚</span>}
+      sidebarFooter={
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-3 rounded-xl bg-primary-light p-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-body-sm font-bold text-white">
+              {(me.full_name || me.username || me.phone_number).slice(0, 1)}
+            </span>
+            <div className="min-w-0 text-body-sm">
+              <p className="truncate font-semibold text-ink-900">{me.full_name || me.username || me.phone_number}</p>
+              <p className="truncate text-caption text-ink-500">{me.phone_number}</p>
+            </div>
+          </div>
+          <Button variant="ghost" size="sm" className="justify-start gap-2" onClick={handleLogout}>
+            <LogOut size={16} />
+            ط®ط±ظˆط¬ ط§ط² ط­ط³ط§ط¨
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-6">
+        {redirecting && (
+          <div className="rounded-2xl bg-primary-light p-4 text-body-sm text-primary-dark">
+            ط³ظپط§ط±ط´ ط´ظ…ط§ ط«ط¨طھ ط´ط¯. ط¯ط± ط­ط§ظ„ ط§ظ†طھظ‚ط§ظ„ ط¨ظ‡ ط¯ط±ع¯ط§ظ‡ ظ¾ط±ط¯ط§ط®طھ (ط¢ط²ظ…ط§غŒط´غŒ)... ع†ظˆظ† ط¯ط±ع¯ط§ظ‡ ظˆط§ظ‚ط¹غŒ ظ‡ظ†ظˆط² ظ…طھطµظ„ ظ†ط´ط¯ظ‡طŒ ط§غŒظ† ط¢ط¯ط±ط³
+            غŒع© ط¢ط¯ط±ط³ ط¢ط²ظ…ط§غŒط´غŒ ظˆ ط؛غŒط±ظˆط§ظ‚ط¹غŒ ط§ط³طھ.
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <Card className="flex flex-col gap-4">
+            <CardHeader
+              title="ط®ط±غŒط¯ ط³ط±غŒط¹ ط¨ط±ظ‚"
+              description="ظ…طµط±ظپ ط®ظˆط¯ ط±ط§ ط¨ظ‡ طھظپع©غŒع© ط³ط§ط¹ط§طھ ع©ظ…â€Œظ…طµط±ظپطŒ ظ…غŒط§ظ†â€Œظ…طµط±ظپ ظˆ ظ¾ط±ظ…طµط±ظپ ظˆط§ط±ط¯ ع©ظ†غŒط¯."
+            />
+            <form onSubmit={handleGetQuote} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-body-sm font-medium text-ink-700">ظ‚ط¨ط¶ ظ…ط±طھط¨ط· (ط§ط®طھغŒط§ط±غŒ)</label>
+                <select
+                  value={selectedBillId}
+                  onChange={(e) => setSelectedBillId(e.target.value)}
+                  className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                >
+                  <option value="">ط¨ط¯ظˆظ† ظ‚ط¨ط¶ ط®ط§طµ (ظ…طµط±ظپ ط¯ط³طھغŒ)</option>
+                  {bills.map((bill) => (
+                    <option key={bill.id} value={bill.id}>
+                      {bill.label} ({bill.subscription_id})
+                    </option>
+                  ))}
+                </select>
+                {bills.length === 0 && (
+                  <p className="text-caption text-ink-500">
+                    ظ‡ظ†ظˆط² ظ‚ط¨ط¶غŒ ط«ط¨طھ ظ†ع©ط±ط¯ظ‡â€Œط§غŒط¯. ط¨ط±ط§غŒ ط«ط¨طھ ظ‚ط¨ط¶ ط¨ظ‡ طµظپط­ظ‡ آ«ظ‚ط¨ط¶â€Œظ‡ط§غŒ ظ…ظ†آ» ط¨ط±ظˆغŒط¯.
+                  </p>
+                )}
+              </div>
+<div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Input
+  label="ع©ظ…â€Œظ…طµط±ظپ (kWh)"
+  type="number"
+  min={0}
+  step="0.001"
+  inputMode="decimal"
+  value={offPeak}
+  onChange={(e) => {
+    setOffPeak(e.target.value);
+    handleNormalConsumptionChange("off", e.target.value);
+    clearQuote();
+  }}
+/>
+                <Input
+  label="ظ…غŒط§ظ†â€Œظ…طµط±ظپ (kWh)"
+  type="number"
+  min={0}
+  step="0.001"
+  inputMode="decimal"
+  value={midPeak}
+  onChange={(e) => {
+    setMidPeak(e.target.value);
+    handleNormalConsumptionChange("mid", e.target.value);
+    clearQuote();
+  }}
+/>
+                <Input
+  label="ظ¾ط±ظ…طµط±ظپ (kWh)"
+  type="number"
+  min={0}
+  step="0.001"
+  inputMode="decimal"
+  value={peak}
+  onChange={(e) => {
+    setPeak(e.target.value);
+    handleNormalConsumptionChange("peak", e.target.value);
+    clearQuote();
+  }}
+/>
+              </div>
+              <Input
+                label="ط¨ط±ظ‚ ط³ط¨ط² (kWh)"
+                type="number"
+                min={0}
+                step="0.001"
+                inputMode="decimal"
+                value={green}
+                onChange={(e) => {
+                  setGreen(e.target.value);
+                  clearQuote();
+                }}
+              />
+
+              <Input
+                label="ط¨ط±ظ‚ ظ†ط§ظ¾غŒظˆط³طھظ‡ (kWh)"
+                type="number"
+                min={0}
+                step="0.001"
+                inputMode="decimal"
+                value={uninterruptible}
+                onChange={(e) => {
+                  setUninterruptible(e.target.value);
+                  clearQuote();
+                }}
+              />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <JalaliDatePicker
+                  label="ط§ط² طھط§ط±غŒط®"
+                  value={periodStart}
+                  onChange={setPeriodStart}
+                />
+                <JalaliDatePicker
+                  label="طھط§ طھط§ط±غŒط®"
+                  value={periodEnd}
+                  onChange={setPeriodEnd}
+                />
+              </div>
+
+              {quoteError && <p className="text-body-sm text-danger">{quoteError}</p>}
+
+              <Button type="submit" variant="outline" disabled={quoteLoading} className="gap-2">
+                <Zap size={16} />
+                {quoteLoading ? "ط¯ط± ط­ط§ظ„ ظ…ط­ط§ط³ط¨ظ‡..." : "ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھ"}
+              </Button>
+            </form>
+          </Card>
+
+          <Card className="flex flex-col gap-4">
+            <CardHeader title="ط¬ط²ط¦غŒط§طھ ظ‚غŒظ…طھ" description="ظ¾ط³ ط§ط² ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھطŒ ط±غŒط² ظ…ط­ط§ط³ط¨ط§طھ ط§غŒظ†ط¬ط§ ظ†ظ…ط§غŒط´ ط¯ط§ط¯ظ‡ ظ…غŒâ€Œط´ظˆط¯." />
+            {quote ? (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <button type="button" onClick={() => setPurchaseType("cash")} className={`rounded-2xl border p-4 text-right transition-colors ${purchaseType === "cash" ? "border-primary-400 bg-primary-light ring-2 ring-primary-100" : "border-border bg-surface"}`}>
+                    <p className="text-body-sm font-semibold text-ink-900">ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½</p>
+                    <p className="mt-2 text-heading-2 text-primary-dark">{formatToman(quote.cash.total_price)}</p>
+                  </button>
+                  <button type="button" onClick={() => setPurchaseType("credit")} className={`rounded-2xl border p-4 text-right transition-colors ${purchaseType === "credit" ? "border-primary-400 bg-primary-light ring-2 ring-primary-100" : "border-border bg-surface"}`}>
+                    <p className="text-body-sm font-semibold text-ink-900">ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½</p>
+                    <p className="mt-2 text-heading-2 text-primary-dark">{quote.credit ? formatToman(quote.credit.total_price) : "ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½"}</p>
+                  </button>
+                </div>
+
+                {(() => {
+                  const shown = purchaseType === "credit" && quote.credit ? quote.credit : quote.cash;
+                  return (
+                    <>
+                      <div className="flex flex-col gap-2">
+                        <BreakdownRow label="ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½" item={shown.pricing_breakdown.off_peak} />
+                        <BreakdownRow label="ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½" item={shown.pricing_breakdown.mid_peak} />
+                        <BreakdownRow label="ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½" item={shown.pricing_breakdown.peak} />
+                      </div>
+                      <div className="flex items-center justify-between border-t border-border pt-4">
+                        <span className="text-body font-semibold text-ink-900">ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½</span>
+                        <span className="text-heading-2 text-primary-dark">
+                          {purchaseType === "credit" && !quote.credit ? "ï؟½" : formatToman(shown.total_price)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
+
+                {confirmError && <p className="text-body-sm text-danger">{confirmError}</p>}
+                {creditSuccess && <p className="text-body-sm text-success">{creditSuccess}</p>}
+
+                <Button onClick={handleConfirmPurchase} disabled={confirming || (purchaseType === "cash" && !!redirecting)} className="w-full">
+                  {confirming
+                    ? purchaseType === "credit" ? "ï؟½ï؟½ ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½..." : "ï؟½ï؟½ ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½..."
+                    : purchaseType === "credit" ? "ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½ï؟½" : "ï؟½ï؟½ï؟½ï؟½ï؟½ ï؟½ ï؟½ï؟½ï؟½ï؟½"}
+                </Button>
+              </>            ) : (
+              <p className="text-body-sm text-ink-500">
+                ظ…ظ‚ط§ط¯غŒط± ظ…طµط±ظپ ط±ط§ ظˆط§ط±ط¯ ع©ط±ط¯ظ‡ ظˆ ط±ظˆغŒ آ«ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھآ» ط¨ط²ظ†غŒط¯ طھط§ ط¬ط²ط¦غŒط§طھ ظˆ ظ…ط¨ظ„ط؛ ظ†ظ‡ط§غŒغŒ ظ†ظ…ط§غŒط´ ط¯ط§ط¯ظ‡ ط´ظˆط¯.
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <Card className="overflow-hidden p-0">
+          <div className="p-6 pb-4">
+            <CardHeader title="طھط§ط±غŒط®ع†ظ‡ ط³ظپط§ط±ط´â€Œظ‡ط§" className="mb-0" />
+          </div>
+          {orders.length === 0 ? (
+            <p className="px-6 pb-6 text-body-sm text-ink-500">ظ‡ظ†ظˆط² ط³ظپط§ط±ط´غŒ ط«ط¨طھ ظ†ع©ط±ط¯ظ‡â€Œط§غŒط¯.</p>
+          ) : (
+            <table className="w-full text-right">
+              <thead className="border-b border-border bg-background">
+                <tr className="text-caption text-ink-500">
+                  <th className="px-6 py-3 font-medium">ظ…طµط±ظپ (kWh)</th>
+                  <th className="px-6 py-3 font-medium">ظ…ط¨ظ„ط؛</th>
+                  <th className="px-6 py-3 font-medium">ظˆط¶ط¹غŒطھ</th>
+                  <th className="px-6 py-3 font-medium">طھط§ط±غŒط® ط«ط¨طھ</th>
+                  <th className="px-6 py-3 font-medium">ط¹ظ…ظ„غŒط§طھ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {orders.map((order) => {
+                  const totalKwh =
+                    Number(order.off_peak_kwh) + Number(order.mid_peak_kwh) + Number(order.peak_kwh);
+                  return (
+                    <tr key={order.id}>
+                      <td className="px-6 py-4 text-body-sm text-ink-700">{formatNumber(totalKwh)}</td>
+                      <td className="px-6 py-4 text-body-sm font-medium text-ink-900">
+                        {formatToman(order.total_price)}
+                      </td>
+                      <td className="px-6 py-4">
+                        <Badge variant={STATUS_BADGE[order.status]}>{STATUS_LABEL[order.status]}</Badge>
+                      </td>
+                      <td className="px-6 py-4 text-body-sm text-ink-500">{formatDateTime(order.created_at)}</td>
+                      <td className="px-6 py-4">
+                        {order.status === "pending_payment" ? (
+  <div className="flex items-center gap-2">
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={redirecting === order.id}
+      onClick={() => handleContinuePayment(order)}
+      className="gap-1"
+    >
+      <ArrowLeft size={14} />
+      ط§ط¯ط§ظ…ظ‡ ظ¾ط±ط¯ط§ط®طھ
+    </Button>
+
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={redirecting === order.id}
+      onClick={() => handleCancelOrder(order)}
+      className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
+    >
+      <X size={14} />
+      ظ„ط؛ظˆ
+    </Button>
+  </div>
+) : (
+                          <span className="text-caption text-ink-300">â€”</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      </div>
+    </AppShell>
+  </>
+  );
+}
+
+function BreakdownRow({ label, item }: { label: string; item: { kwh: number; rate: number; subtotal: number } }) {
+  if (item.kwh <= 0) return null;
+  return (
+    <div className="flex items-center justify-between text-body-sm">
+      <span className="flex items-center gap-2 text-ink-700">
+        <Receipt size={14} className="text-primary" />
+        {label} ({formatNumber(item.kwh)} kWh أ— {formatNumber(item.rate)} طھ)
+      </span>
+      <span className="font-medium text-ink-900">{formatToman(item.subtotal)}</span>
+    </div>
+  );
+}
+
+
+
+
+
+
+
+
+
+

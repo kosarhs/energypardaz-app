@@ -40,6 +40,92 @@ class AdminUserOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class AdminCreditRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    phone_number: str
+    full_name: str | None
+    company_name: str | None
+    off_peak_kwh: Decimal
+    mid_peak_kwh: Decimal
+    peak_kwh: Decimal
+    period_start: date
+    period_end: date
+    total_price: Decimal
+    pricing_breakdown: dict
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+
+class AdminCreditRequestDetailOut(AdminCreditRequestOut):
+    national_id_or_reg: str | None
+    username: str | None
+    credit_limit: Decimal
+    has_credit_account: bool
+
+
+class AdminCreditRequestApproveIn(BaseModel):
+    credit_limit: Decimal = Field(..., gt=0)
+    repayment_days: int = Field(..., gt=0, le=3650)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class AdminCreditRequestActionOut(BaseModel):
+    id: UUID
+    status: str
+    credit_limit: Decimal
+    repayment_days: int | None
+    message: str
+
+class AdminCustomerCreditRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    off_peak_kwh: Decimal
+    mid_peak_kwh: Decimal
+    peak_kwh: Decimal
+    period_start: date
+    period_end: date
+    total_price: Decimal
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminCustomerCreditDebtOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    order_id: UUID
+    amount: Decimal
+    purchase_date: datetime
+    due_date: date
+    status: str
+    settled_at: datetime | None
+    delay_days: int
+
+
+class AdminCustomerCreditOut(BaseModel):
+    has_account: bool
+    credit_account_id: UUID | None
+    credit_limit: Decimal
+    repayment_days: int | None
+    credit_used: Decimal
+    credit_remaining: Decimal
+    current_debt: Decimal
+    overdue_debt: Decimal
+    next_due_date: date | None
+    requests: list[AdminCustomerCreditRequestOut]
+    debts: list[AdminCustomerCreditDebtOut]
+
+
+class AdminCustomerCreditUpdateIn(BaseModel):
+    credit_limit: Decimal = Field(..., gt=0)
+    repayment_days: int = Field(..., gt=0, le=3650)
+
 class CustomerSummaryOut(BaseModel):
     """Safe summary for the customer list (GET /admin/customers).
     Kept intentionally minimal — only fields useful for search/identification."""

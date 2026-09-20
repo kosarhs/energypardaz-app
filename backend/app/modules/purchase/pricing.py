@@ -26,6 +26,8 @@ RATE_KEYS: dict[str, str] = {
     "off_peak": "rate_off_peak",
     "mid_peak": "rate_mid_peak",
     "peak": "rate_peak",
+    "green": "rate_green",
+    "uninterruptible": "rate_uninterruptible",
 }
 
 TOMAN_QUANTIZE = Decimal("0.01")
@@ -72,17 +74,27 @@ def calculate_purchase_price(
     off_peak_kwh: Decimal,
     mid_peak_kwh: Decimal,
     peak_kwh: Decimal,
+    green_kwh: Decimal,
+    uninterruptible_kwh: Decimal,
     rate_off_peak: Decimal,
     rate_mid_peak: Decimal,
     rate_peak: Decimal,
+    rate_green: Decimal,
+    rate_uninterruptible: Decimal,
 ) -> PurchasePriceResult:
     off_peak_subtotal = off_peak_kwh * rate_off_peak
     mid_peak_subtotal = mid_peak_kwh * rate_mid_peak
     peak_subtotal = peak_kwh * rate_peak
+    green_subtotal = green_kwh * rate_green
+    uninterruptible_subtotal = uninterruptible_kwh * rate_uninterruptible
 
-    total_price = (off_peak_subtotal + mid_peak_subtotal + peak_subtotal).quantize(
-        TOMAN_QUANTIZE, rounding=ROUND_HALF_UP
-    )
+    total_price = (
+        off_peak_subtotal
+        + mid_peak_subtotal
+        + peak_subtotal
+        + green_subtotal
+        + uninterruptible_subtotal
+    ).quantize(TOMAN_QUANTIZE, rounding=ROUND_HALF_UP)
 
     breakdown = {
         "off_peak": {
@@ -100,23 +112,104 @@ def calculate_purchase_price(
             "rate": _display_number(rate_peak),
             "subtotal": _display_number(peak_subtotal),
         },
+        "green": {
+            "kwh": _display_number(green_kwh),
+            "rate": _display_number(rate_green),
+            "subtotal": _display_number(green_subtotal),
+        },
+        "uninterruptible": {
+            "kwh": _display_number(uninterruptible_kwh),
+            "rate": _display_number(rate_uninterruptible),
+            "subtotal": _display_number(uninterruptible_subtotal),
+        },
         "total": _display_number(total_price),
     }
 
     return PurchasePriceResult(total_price=total_price, breakdown=breakdown)
 
 
-def get_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decimal]:
-    """Reads the three current time-of-use rates (in Toman per kWh) from pricing_config."""
-
+def get_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """Reads all current cash rates (in Toman per kWh) from pricing_config."""
     def _get_rate(key: str) -> Decimal:
         row = db.scalar(select(PricingConfig).where(PricingConfig.key == key))
         if row is None:
-            raise PricingConfigMissingError(f"pricing_config row '{key}' is missing")
+            raise PricingConfigMissingError(f"Missing pricing_config row: {key}")
         return Decimal(str(row.value["rate"]))
 
     return (
         _get_rate(RATE_KEYS["off_peak"]),
         _get_rate(RATE_KEYS["mid_peak"]),
         _get_rate(RATE_KEYS["peak"]),
+        _get_rate(RATE_KEYS["green"]),
+        _get_rate(RATE_KEYS["uninterruptible"]),
+    )
+
+
+def get_credit_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """Reads all current credit rates (in Toman per kWh) from pricing_config."""
+    def _get_rate(key: str) -> Decimal:
+        row = db.scalar(select(PricingConfig).where(PricingConfig.key == key))
+        if row is None:
+            raise PricingConfigMissingError(f"Missing pricing_config row: {key}")
+        value = row.value
+        if key in {RATE_KEYS["green"], RATE_KEYS["uninterruptible"]}:
+            return Decimal(str(value["rate"]))
+        return Decimal(str(value["credit_rate"]))
+
+    return (
+        _get_rate(RATE_KEYS["off_peak"]),
+        _get_rate(RATE_KEYS["mid_peak"]),
+        _get_rate(RATE_KEYS["peak"]),
+        _get_rate(RATE_KEYS["green"]),
+        _get_rate(RATE_KEYS["uninterruptible"]),
+    )
+
+
+def calculate_purchase_quotes(
+    off_peak_kwh: Decimal,
+    mid_peak_kwh: Decimal,
+    peak_kwh: Decimal,
+    green_kwh: Decimal,
+    uninterruptible_kwh: Decimal,
+    cash_rates: tuple[Decimal, Decimal, Decimal, Decimal, Decimal],
+    credit_rates: tuple[Decimal, Decimal, Decimal, Decimal, Decimal],
+) -> dict[str, PurchasePriceResult]:
+    return {
+        "cash": calculate_purchase_price(
+            off_peak_kwh,
+            mid_peak_kwh,
+            peak_kwh,
+            green_kwh,
+            uninterruptible_kwh,
+            *cash_rates,
+        ),
+        "credit": calculate_purchase_price(
+            off_peak_kwh,
+            mid_peak_kwh,
+            peak_kwh,
+            green_kwh,
+            uninterruptible_kwh,
+            *credit_rates,
+        ),
+    }
+
+
+def calculate_purchase_quotes_from_pricing_config(
+    db: Session,
+    off_peak_kwh: Decimal,
+    mid_peak_kwh: Decimal,
+    peak_kwh: Decimal,
+    green_kwh: Decimal,
+    uninterruptible_kwh: Decimal,
+) -> dict[str, PurchasePriceResult]:
+    cash_rates = get_rates_from_pricing_config(db)
+    credit_rates = get_credit_rates_from_pricing_config(db)
+    return calculate_purchase_quotes(
+        off_peak_kwh,
+        mid_peak_kwh,
+        peak_kwh,
+        green_kwh,
+        uninterruptible_kwh,
+        cash_rates,
+        credit_rates,
     )

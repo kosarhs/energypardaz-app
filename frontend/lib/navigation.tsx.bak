@@ -1,0 +1,61 @@
+﻿import {
+  ArrowLeftRight,
+  BarChart3,
+  Building2,
+  ClipboardList,
+  FileText,
+  LayoutDashboard,
+  LifeBuoy,
+  Megaphone,
+  Receipt,
+  Settings,
+  SlidersHorizontal,
+  Ticket,
+  Users,
+  Wallet,
+  Zap,
+} from "lucide-react";
+import type { SidebarNavItem } from "@/components/layout/Sidebar";
+import type { UserRole } from "@/lib/api";
+import { AdminPermission } from "@/lib/roles";
+
+/** Shared across every authenticated page's `<AppShell navItems={...} />`, so the sidebar is identical everywhere. */
+export const mainNavItems: SidebarNavItem[] = [
+  { label: "ط¯ط§ط´ط¨ظˆط±ط¯", href: "/dashboard", icon: <LayoutDashboard size={18} /> },
+  { label: "ظ‚ط¨ط¶â€Œظ‡ط§غŒ ظ…ظ†", href: "/bills", icon: <FileText size={18} /> },
+  { label: "ط®ط±غŒط¯ ط¨ط±ظ‚", href: "/purchase", icon: <Zap size={18} /> },
+  { label: "ع©غŒظپ ظ¾ظˆظ„", href: "/wallet", icon: <Wallet size={18} /> },
+  { label: "ظپط§ع©طھظˆط±ظ‡ط§", href: "/invoices", icon: <Receipt size={18} /> },
+  { label: "طھط±ط§ع©ظ†ط´â€Œظ‡ط§", href: "/transactions", icon: <ArrowLeftRight size={18} /> },
+  { label: "ظ¾ط´طھغŒط¨ط§ظ†غŒ", href: "/support", icon: <LifeBuoy size={18} /> },
+];
+
+/**
+ * Shared across every `<AdminShell />` page (`/admin/*`) - rendered for any
+ * staff role (`support_agent`/`dept_admin`/`super_admin`), but each item
+ * carries the `AdminPermission` check that decides whether THIS particular
+ * role sees it at all. `AdminShell` filters this list against the current
+ * user's role before handing it to `<Sidebar>`, so e.g. a `support_agent`
+ * never even sees "ع©ط§ط±ط¨ط±ط§ظ†"/"ظ…ط§ظ„غŒ"/... in the menu, not just gets blocked
+ * from the page.
+ */
+export const adminNavItems: (SidebarNavItem & { permission: (role: UserRole) => boolean })[] = [
+  { label: "ط¯ط§ط´ط¨ظˆط±ط¯", href: "/admin", icon: <LayoutDashboard size={18} />, permission: AdminPermission.dashboard },
+  { label: "ظ¾ط±ظˆظ†ط¯ظ‡ ظ…ط´طھط±غŒط§ظ†", href: "/admin/customers", icon: <ClipboardList size={18} />, permission: AdminPermission.customers },
+  { label: "ط¯ط±ط®ظˆط§ط³طھâ€Œظ‡ط§غŒ ط§ط¹طھط¨ط§ط±غŒ", href: "/admin/credit-requests", icon: <ClipboardList size={18} />, permission: AdminPermission.creditRequests },
+  { label: "ط¯ط±ط®ظˆط§ط³طھâ€Œظ‡ط§غŒ ظ¾ط´طھغŒط¨ط§ظ†غŒ", href: "/admin/tickets", icon: <Ticket size={18} />, permission: AdminPermission.tickets },
+  { label: "ع©ط§ط±ط¨ط±ط§ظ†", href: "/admin/users", icon: <Users size={18} />, permission: AdminPermission.users },
+  { label: "ط¨ط®ط´â€Œظ‡ط§", href: "/admin/departments", icon: <Building2 size={18} />, permission: AdminPermission.departments },
+  { label: "ظ…ط§ظ„غŒ", href: "/admin/finance", icon: <Wallet size={18} />, permission: AdminPermission.finance },
+  { label: "ظ‚غŒظ…طھâ€Œع¯ط°ط§ط±غŒ", href: "/admin/pricing", icon: <SlidersHorizontal size={18} />, permission: AdminPermission.pricing },
+  { label: "ع¯ط²ط§ط±ط´â€Œظ‡ط§", href: "/admin/reports", icon: <BarChart3 size={18} />, permission: AdminPermission.reports },
+  {
+    label: "ع©ظ…ظ¾غŒظ†â€Œظ‡ط§غŒ ط§ط·ظ„ط§ط¹â€Œط±ط³ط§ظ†غŒ",
+    href: "/admin/notifications/campaigns",
+    icon: <Megaphone size={18} />,
+    permission: AdminPermission.notifications,
+  },
+  { label: "طھظ†ط¸غŒظ…ط§طھ ط³غŒط³طھظ…", href: "/admin/settings", icon: <Settings size={18} />, permission: AdminPermission.settings },
+];
+
+

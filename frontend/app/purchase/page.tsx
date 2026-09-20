@@ -19,6 +19,7 @@ import {
   getMe,
   getOrders,
   getPurchaseQuote,
+  getPurchaseRates,
   fetchQuoteProformaExcelBlob,
   logout as apiLogout,
   type Me,
@@ -35,12 +36,13 @@ import { mainNavItems } from "@/lib/navigation";
 import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
 
 const STATUS_LABEL: Record<Order["status"], string> = {
-  draft: "ظ¾غŒط´â€Œظ†ظˆغŒط³",
-  pending_payment: "ط¯ط± ط§ظ†طھط¸ط§ط± ظ¾ط±ط¯ط§ط®طھ",
-  paid: "ظ¾ط±ط¯ط§ط®طھâ€Œط´ط¯ظ‡",
-  failed: "ظ†ط§ظ…ظˆظپظ‚",
-  cancelled: "ظ„ط؛ظˆط´ط¯ظ‡",
+    draft: "پیش‌نویس",
+  pending_payment: "در انتظار پرداخت",
+  paid: "پرداخت‌شده",
+  failed: "ناموفق",
+  cancelled: "لغوشده",
 };
+
 
 const STATUS_BADGE: Record<Order["status"], BadgeVariant> = {
   draft: "neutral",
@@ -95,15 +97,20 @@ export default function PurchasePage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
- 
-
+  const [purchaseRates, setPurchaseRates] = useState<{
+  off_peak: string;
+  mid_peak: string;
+  peak: string;
+  green: string;
+  uninterruptible: string;
+} | null>(null);
   useEffect(() => {
     const token = getAccessToken();
     if (!token) {
       router.replace("/login");
       return;
     }
-
+     getPurchaseRates(token).then(setPurchaseRates).catch(() => setPurchaseRates(null));
     let cancelled = false;
     Promise.all([getMe(token), getBills(token), getOrders(token)])
       .then(([meRes, billsRes, ordersRes]) => {
@@ -120,7 +127,7 @@ export default function PurchasePage() {
           router.replace("/login");
           return;
         }
-        setError("ط®ط·ط§ ط¯ط± ط¯ط±غŒط§ظپطھ ط§ط·ظ„ط§ط¹ط§طھ. ظ„ط·ظپط§ظ‹ ط¯ظˆط¨ط§ط±ظ‡ طھظ„ط§ط´ ع©ظ†غŒط¯.");
+        setError("خطا در دریافت اطلاعات. لطفاً دوباره تلاش کنید.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -136,7 +143,7 @@ export default function PurchasePage() {
       off_peak_kwh: offPeak || "0",
       mid_peak_kwh: midPeak || "0",
       peak_kwh: peak || "0",
-        green_kwh: green || "0",
+      green_kwh: green || "0",
         uninterruptible_kwh: uninterruptible || "0",
     }),
     [offPeak, midPeak, peak, green, uninterruptible]
@@ -170,7 +177,7 @@ export default function PurchasePage() {
     const gr = Number(kwhValues.green_kwh);
     const un = Number(kwhValues.uninterruptible_kwh);
     if ((off <= 0 && mid <= 0 && pk <= 0 && gr <= 0 && un <= 0) || off < 0 || mid < 0 || pk < 0 || gr < 0 || un < 0) {
-      setQuoteError("ط­ط¯ط§ظ‚ظ„ غŒع©غŒ ط§ط² ظ…ظ‚ط§ط¯غŒط± ظ…طµط±ظپ ط±ط§ ط¨غŒط´طھط± ط§ط² طµظپط± ظˆط§ط±ط¯ ع©ظ†غŒط¯.");
+      setQuoteError("حداقل یکی از مقادیر مصرف را بیشتر از صفر وارد کنید.");
       return;
     }
 
@@ -199,7 +206,7 @@ export default function PurchasePage() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "ظ¾غŒط´â€Œظپط§ع©طھظˆط±-ط®ط±غŒط¯-ط¨ط±ظ‚.xlsx";
+      a.download = "پیش‌فاکتور-خرید-برق.xlsx";
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -214,7 +221,7 @@ export default function PurchasePage() {
   async function handleCashPurchase() {
     if (!quote) return;
     setConfirmError(null);
-    if (periodEnd < periodStart) { setConfirmError("طھط§ط±غŒط® ظ¾ط§غŒط§ظ† ظ†ظ…غŒâ€Œطھظˆط§ظ†ط¯ ظ‚ط¨ظ„ ط§ط² طھط§ط±غŒط® ط´ط±ظˆط¹ ط¨ط§ط´ط¯."); return; }
+    if (periodEnd < periodStart) { setConfirmError("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد."); return; }
     const token = getAccessToken();
     if (!token) return;
     setConfirming(true);
@@ -233,14 +240,13 @@ export default function PurchasePage() {
   async function handleCreditRequest() {
     if (!quote) return;
     setConfirmError(null);
-    if (periodEnd < periodStart) { setConfirmError("طھط§ط±غŒط® ظ¾ط§غŒط§ظ† ظ†ظ…غŒâ€Œطھظˆط§ظ†ط¯ ظ‚ط¨ظ„ ط§ط² طھط§ط±غŒط® ط´ط±ظˆط¹ ط¨ط§ط´ط¯."); return; }
+    if (periodEnd < periodStart) { setConfirmError("تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد."); return; }
     const token = getAccessToken();
     if (!token) return;
     setConfirming(true);
     try {
-      await createCreditRequest(token, { off_peak_kwh: "0", mid_peak_kwh: "0", peak_kwh: "0", green_kwh: "0", uninterruptible_kwh: "0", period_start: new Date().toISOString().slice(0, 10), period_end: new Date().toISOString().slice(0, 10) });
-      setConfirmError(null);
-      alert("ط¯ط±ط®ظˆط§ط³طھ ط®ط±غŒط¯ ط§ط¹طھط¨ط§ط±غŒ ط¨ط§ ظ…ظˆظپظ‚غŒطھ ط«ط¨طھ ط´ط¯. ع©ط§ط±ط´ظ†ط§ط³ط§ظ† ظ…ط§ ط¨ط±ط§غŒ ظ‡ظ…ط§ظ‡ظ†ع¯غŒ ط¨ط§ ط´ظ…ط§ طھظ…ط§ط³ ط®ظˆط§ظ‡ظ†ط¯ ع¯ط±ظپطھ.");
+      await createCreditRequest(token, { off_peak_kwh: offPeak || "0", mid_peak_kwh: midPeak || "0", peak_kwh: peak || "0", green_kwh: green || "0", uninterruptible_kwh: uninterruptible || "0", period_start: new Date().toISOString().slice(0, 10), period_end: new Date().toISOString().slice(0, 10) });      setConfirmError(null);
+      alert("درخواست خرید اعتباری با موفقیت ثبت شد. کارشناسان ما برای هماهنگی با شما تماس خواهند گرفت.");
     } catch (err) {
       setConfirmError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally { setConfirming(false); }
@@ -280,7 +286,7 @@ export default function PurchasePage() {
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center">
-        <p className="text-body text-ink-500">ط¯ط± ط­ط§ظ„ ط¨ط§ط±ع¯ط°ط§ط±غŒ...</p>
+        <p className="text-body text-ink-500">در حال بارگذاری...</p>
       </main>
     );
   }
@@ -288,9 +294,9 @@ export default function PurchasePage() {
   if (error || !me || !orders) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4">
-        <p className="text-body text-danger">{error ?? "ط®ط·ط§ ط¯ط± ط¯ط±غŒط§ظپطھ ط§ط·ظ„ط§ط¹ط§طھ."}</p>
+        <p className="text-body text-danger">{error ?? "خطا در دریافت اطلاعات."}</p>
         <Button variant="outline" onClick={() => window.location.reload()}>
-          طھظ„ط§ط´ ظ…ط¬ط¯ط¯
+          تلاش مجدد
         </Button>
       </main>
     );
@@ -299,7 +305,7 @@ export default function PurchasePage() {
   return (
     <AppShell
       navItems={mainNavItems}
-      breadcrumb={<span>ط®ط±غŒط¯ ط¨ط±ظ‚</span>}
+      breadcrumb={<span>خرید برق</span>}
       sidebarFooter={
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3 rounded-xl bg-primary-light p-3">
@@ -313,34 +319,54 @@ export default function PurchasePage() {
           </div>
           <Button variant="ghost" size="sm" className="justify-start gap-2" onClick={handleLogout}>
             <LogOut size={16} />
-            ط®ط±ظˆط¬ ط§ط² ط­ط³ط§ط¨
+           خروج از حساب
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-6">
+      {purchaseRates && (
+  <div className="mb-6 overflow-x-auto rounded-xl border border-border bg-white">
+    <div className="flex min-w-max divide-x divide-border rtl:divide-x-reverse">
+      {[
+        ["off_peak", "کم‌باری"],
+        ["mid_peak", "میان‌باری"],
+        ["peak", "پرباری"],
+        ["green", "برق سبز"],
+        ["uninterruptible", " برق قطع نشو"],
+      ].map(([key, label]) => (
+        <div key={key} className="px-5 py-3 text-center">
+          <div className="text-caption text-ink-500">{label}</div>
+          <div className="mt-1 text-body font-semibold text-ink-900">
+            {Number(purchaseRates[key as keyof typeof purchaseRates]).toLocaleString("fa-IR")} تومان
+          </div>
+          <div className="text-caption text-ink-500">به ازای هر کیلووات‌ساعت</div>
+        </div>
+      ))}
+    </div>
+  </div>
+)}
         {redirecting && (
           <div className="rounded-2xl bg-primary-light p-4 text-body-sm text-primary-dark">
-            ط³ظپط§ط±ط´ ط´ظ…ط§ ط«ط¨طھ ط´ط¯. ط¯ط± ط­ط§ظ„ ط§ظ†طھظ‚ط§ظ„ ط¨ظ‡ ط¯ط±ع¯ط§ظ‡ ظ¾ط±ط¯ط§ط®طھ (ط¢ط²ظ…ط§غŒط´غŒ)... ع†ظˆظ† ط¯ط±ع¯ط§ظ‡ ظˆط§ظ‚ط¹غŒ ظ‡ظ†ظˆط² ظ…طھطµظ„ ظ†ط´ط¯ظ‡طŒ ط§غŒظ† ط¢ط¯ط±ط³
-            غŒع© ط¢ط¯ط±ط³ ط¢ط²ظ…ط§غŒط´غŒ ظˆ ط؛غŒط±ظˆط§ظ‚ط¹غŒ ط§ط³طھ.
+           سفارش شما ثبت شد. در حال انتقال به درگاه پرداخت (آزمایشی)... چون درگاه واقعی هنوز متصل نشده، این آدرس یک آدرس آزمایشی و غیرواقعی است.
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Card className="flex flex-col gap-4">
             <CardHeader
-              title="ط®ط±غŒط¯ ط¨ط±ظ‚"
-              description="ظ…ظ‚ط§ط¯غŒط± ظ…طµط±ظپ ط¨ط±ظ‚ ظˆ ط¨ط§ط²ظ‡ ط²ظ…ط§ظ†غŒ ط±ط§ ظˆط§ط±ط¯ ع©ظ†غŒط¯ ظˆ ظ‚غŒظ…طھ ط±ط§ ط¯ط±غŒط§ظپطھ ع©ظ†غŒط¯."
+              title="خرید برق"
+              description="مقادیر مصرف برق و بازه زمانی را وارد کنید و قیمت را دریافت کنید."
             />
             <form onSubmit={handleGetQuote} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">
-                <label className="text-body-sm font-medium text-ink-700">ط´ظ†ط§ط³ظ‡ ظ‚ط¨ط¶ (ط§ط®طھغŒط§ط±غŒ)</label>
+                <label className="text-body-sm font-medium text-ink-700">شناسه قبض (اختیاری)</label>
                 <select
                   value={selectedBillId}
                   onChange={(e) => setSelectedBillId(e.target.value)}
                   className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
                 >
-                  <option value="">ط®ط±غŒط¯ ط¨ط±ظ‚ (ط®ط±غŒط¯ ط¨ط±ظ‚)</option>
+                  <option value="">خرید برق (خرید برق)</option>
                   {bills.map((bill) => (
                     <option key={bill.id} value={bill.id}>
                       {bill.label} ({bill.subscription_id})
@@ -349,26 +375,26 @@ export default function PurchasePage() {
                 </select>
                 {bills.length === 0 && (
                   <p className="text-caption text-ink-500">
-                    ظ‡ظ†ظˆط² ظ‡غŒع† ظ‚ط¨ط¶غŒ ط«ط¨طھ ظ†ط´ط¯ظ‡ ط§ط³طھ. ط¨ط±ط§غŒ ط«ط¨طھ ظ‚ط¨ط¶ ط¨ظ‡ طµظپط­ظ‡ ظ‚ط¨ط¶â€Œظ‡ط§ ط¨ط±ظˆغŒط¯.
+                   هنوز هیچ قبضی ثبت نشده است. برای ثبت قبض به صفحه قبض‌ها بروید.
                   </p>
                 )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <Input label="ع©ظ…â€Œط¨ط§ط±غŒ (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} onChange={(e) => { setOffPeak(e.target.value); clearQuote(); }} />
-                <Input label="ظ…غŒط§ظ†â€Œط¨ط§ط±غŒ (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} onChange={(e) => { setMidPeak(e.target.value); clearQuote(); }} />
-                <Input label="ط§ظˆط¬â€Œط¨ط§ط±غŒ (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} onChange={(e) => { setPeak(e.target.value); clearQuote(); }} />
-                <Input label="ط¨ط±ظ‚ ط³ط¨ط² (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
-                <Input label="ط¨ط±ظ‚ ظ‚ط·ط¹â€Œظ†ط´ط¯ظ†غŒ (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={uninterruptible} onChange={(e) => { setUninterruptible(e.target.value); clearQuote(); }} />
-              </div>
+               <Input label="کم‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} onChange={(e) => { setOffPeak(e.target.value); clearQuote(); }} />
+               <Input label="میان‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} onChange={(e) => { setMidPeak(e.target.value); clearQuote(); }} />
+               <Input label="اوج‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} onChange={(e) => { setPeak(e.target.value); clearQuote(); }} />
+               <Input label="برق سبز (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
+               <Input label="برق قطع‌نشو (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={uninterruptible} onChange={(e) => { setUninterruptible(e.target.value); clearQuote(); }} />
+             </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <JalaliDatePicker
-                  label="طھط§ط±غŒط® ط´ط±ظˆط¹"
+                  label="تاریخ شروع"
                   value={periodStart}
                   onChange={setPeriodStart}
                 />
                 <JalaliDatePicker
-                  label="طھط§ط±غŒط® ط´ط±ظˆط¹"
+                  label="تاریخ پایان"
                   value={periodEnd}
                   onChange={setPeriodEnd}
                 />
@@ -378,13 +404,13 @@ export default function PurchasePage() {
 
               <Button type="submit" variant="outline" disabled={quoteLoading} className="gap-2">
                 <Zap size={16} />
-                {quoteLoading ? "ط¯ط± ط­ط§ظ„ ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھ..." : "ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھ"}
+                {quoteLoading ? "در حال دریافت قیمت..." : "دریافت قیمت"}
               </Button>
             </form>
           </Card>
 
           <Card className="flex flex-col gap-4">
-            <CardHeader title="ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھ" description="ظ¾ط³ ط§ط² ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھطŒ ظ…ط¨ظ„ط؛ ظ‚ط§ط¨ظ„ ظ¾ط±ط¯ط§ط®طھ ظˆ ط¬ط²ط¦غŒط§طھ ظˆط¶ط¹غŒطھ ط³ظپط§ط±ط´ ظ†ظ…ط§غŒط´ ط¯ط§ط¯ظ‡ ظ…غŒâ€Œط´ظˆط¯." />
+            <CardHeader title="دریافت قیمت" description="پس از دریافت قیمت، مبلغ قابل پرداخت و جزئیات وضعیت سفارش نمایش داده می‌شود." />
             {quote ? (
   <>
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -409,24 +435,24 @@ export default function PurchasePage() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-body font-semibold text-ink-900">
-                    {type === "cash" ? "ط®ط±غŒط¯ ط¨ط±ظ‚" : "طھظ„ط§ط´ ظ…ط¬ط¯ط¯"}
+                    {type === "cash" ? "خرید برق" : "تلاش مجدد"}
                   </span>
                   {type === "credit" && (
-                    <span className="text-caption text-ink-500">ظ†غŒط§ط²ظ…ظ†ط¯ ط¯ط±ط®ظˆط§ط³طھ</span>
+                    <span className="text-caption text-ink-500">نیازمند درخواست </span>
                   )}
                 </div>
 
                 <div className="mt-4 flex flex-col gap-2">
-                  <BreakdownRow label="ع©ظ…â€Œط¨ط§ط±غŒ" item={selectedQuote.pricing_breakdown.off_peak} />
-                  <BreakdownRow label="ظ…غŒط§ظ†â€Œط¨ط§ط±غŒ" item={selectedQuote.pricing_breakdown.mid_peak} />
-                  <BreakdownRow label="ط§ظˆط¬â€Œط¨ط§ط±غŒ" item={selectedQuote.pricing_breakdown.peak} />
-                  <BreakdownRow label="ط¨ط±ظ‚ ط³ط¨ط²" item={selectedQuote.pricing_breakdown.green} />
-                  <BreakdownRow label="ط¨ط±ظ‚ ظ‚ط·ط¹â€Œظ†ط´ط¯ظ†غŒ" item={selectedQuote.pricing_breakdown.uninterruptible} />
-                </div>
+                 <BreakdownRow label="کم‌باری" item={selectedQuote.pricing_breakdown.off_peak} />
+                 <BreakdownRow label="میان‌باری" item={selectedQuote.pricing_breakdown.mid_peak} />
+                 <BreakdownRow label="اوج‌باری" item={selectedQuote.pricing_breakdown.peak} />
+                 <BreakdownRow label="برق سبز" item={selectedQuote.pricing_breakdown.green} />
+                 <BreakdownRow label="برق قطع‌نشدنی" item={selectedQuote.pricing_breakdown.uninterruptible} />
+                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
                   <span className="text-body-sm font-medium text-ink-700">
-                    ظ…ط¨ظ„ط؛ ظ‚ط§ط¨ظ„ ظ¾ط±ط¯ط§ط®طھ
+                   مبلغ قابل پرداخت
                   </span>
                   <span className="text-heading-2 text-primary-dark">
                     {formatToman(selectedQuote.total_price)}
@@ -440,20 +466,20 @@ export default function PurchasePage() {
     </div>
 
     <Button onClick={handleQuoteProformaExcel} disabled={proformaLoading || confirming || !!redirecting} variant="outline" className="w-full">
-      {proformaLoading ? "ط¯ط± ط­ط§ظ„ ط¢ظ…ط§ط¯ظ‡â€Œط³ط§ط²غŒ ظ¾غŒط´â€Œظپط§ع©طھظˆط±..." : "ط¯ط§ظ†ظ„ظˆط¯ ظ¾غŒط´â€Œظپط§ع©طھظˆط± Excel"}
+      {proformaLoading ? "در حال آماده‌سازی پیش‌فاکتور..." : "دانلود پیش‌فاکتور Excel"}
     </Button>
     {confirmError && <p className="text-body-sm text-danger">{confirmError}</p>}    <div className="grid gap-3 sm:grid-cols-2">
       <Button onClick={handleCashPurchase} disabled={confirming || !!redirecting} className="w-full">
-        {confirming && purchaseType === "cash" ? "ط¯ط± ط­ط§ظ„ ط§ظ†طھظ‚ط§ظ„..." : "ظ¾ط±ط¯ط§ط®طھ ظ†ظ‚ط¯غŒ"}
+        {confirming && purchaseType === "cash" ? "در حال انتقال..." : "پرداخت نقدی"}
       </Button>
       <Button onClick={handleCreditRequest} disabled={confirming || !!redirecting} variant="outline" className="w-full">
-        {confirming && purchaseType === "credit" ? "ط¯ط± ط­ط§ظ„ ط«ط¨طھ ط¯ط±ط®ظˆط§ط³طھ..." : "ط¯ط±ط®ظˆط§ط³طھ ط®ط±غŒط¯ ط§ط¹طھط¨ط§ط±غŒ"}
+        {confirming && purchaseType === "credit" ? "در حال ثبت درخواست..." : "درخواست خرید اعتباری"}
       </Button>
     </div>
   </>
 ) : (
               <p className="text-body-sm text-ink-500">
-                ط¨ط±ط§غŒ ظ…ط´ط§ظ‡ط¯ظ‡ ظ‚غŒظ…طھطŒ ظ…ظ‚ط§ط¯غŒط± ظ…طµط±ظپ ط±ط§ ظˆط§ط±ط¯ ع©ط±ط¯ظ‡ ظˆ ط±ظˆغŒ آ«ط¯ط±غŒط§ظپطھ ظ‚غŒظ…طھآ» ط¨ط²ظ†غŒط¯.
+               برای مشاهده قیمت، مقادیر مصرف را وارد کرده و روی «دریافت قیمت» بزنید.
               </p>
             )}
           </Card>
@@ -461,19 +487,19 @@ export default function PurchasePage() {
 
         <Card className="overflow-hidden p-0">
           <div className="p-6 pb-4">
-            <CardHeader title="ط³ظپط§ط±ط´â€Œظ‡ط§غŒ ط§ط®غŒط±" className="mb-0" />
+            <CardHeader title="سفارش‌های اخیر" className="mb-0" />
           </div>
           {orders.length === 0 ? (
-            <p className="px-6 pb-6 text-body-sm text-ink-500">طھط§ط±غŒط®ع†ظ‡ ط³ظپط§ط±ط´â€Œظ‡ط§.</p>
+            <p className="px-6 pb-6 text-body-sm text-ink-500">تاریخچه سفارش‌ها. </p>
           ) : (
             <table className="w-full text-right">
               <thead className="border-b border-border bg-background">
                 <tr className="text-caption text-ink-500">
-                  <th className="px-6 py-3 font-medium">ظ…طµط±ظپ (kWh)</th>
-                  <th className="px-6 py-3 font-medium">ظ…ط¨ظ„ط؛</th>
-                  <th className="px-6 py-3 font-medium">ظ…ط¨ظ„ط؛</th>
-                  <th className="px-6 py-3 font-medium">ظˆط¶ط¹غŒطھ</th>
-                  <th className="px-6 py-3 font-medium">ع©ظ…â€Œط¨ط§ط±غŒ</th>
+                  <th className="px-6 py-3 font-medium">مصرف (kWh)</th>
+                  <th className="px-6 py-3 font-medium">مبلغ</th>
+                  <th className="px-6 py-3 font-medium">وضعیت</th>
+                  <th className="px-6 py-3 font-medium">تاریخ</th>
+                  <th className="px-6 py-3 font-medium">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -502,7 +528,7 @@ export default function PurchasePage() {
       className="gap-1"
     >
       <ArrowLeft size={14} />
-      طھظ„ط§ط´ ظ…ط¬ط¯ط¯
+     تلاش مجدد
     </Button>
 
     <Button
@@ -514,11 +540,11 @@ export default function PurchasePage() {
       className="gap-1 text-danger hover:border-danger hover:bg-danger/10"
     >
       <X size={14} />
-      ظ„ط؛ظˆ
+     لغو
     </Button>
   </div>
 ) : (
-                          <span className="text-caption text-ink-300">â€”</span>
+                          <span className="text-caption text-ink-300">—</span>
                         )}
                       </td>
                     </tr>
@@ -539,12 +565,13 @@ function BreakdownRow({ label, item }: { label: string; item: { kwh: number; rat
     <div className="flex items-center justify-between text-body-sm">
       <span className="flex items-center gap-2 text-ink-700">
         <Receipt size={14} className="text-primary" />
-        {label} ({formatNumber(item.kwh)} kWh أ— {formatNumber(item.rate)} طھظˆظ…ط§ظ†)
+        {label} ({formatNumber(item.kwh)} kWh أ— {formatNumber(item.rate)} تومان)
       </span>
       <span className="font-medium text-ink-900">{formatToman(item.subtotal)}</span>
     </div>
   );
 }
+
 
 
 

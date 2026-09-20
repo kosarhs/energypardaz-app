@@ -1,0 +1,446 @@
+﻿diff --git a/backend/app/modules/purchase/models.py b/backend/app/modules/purchase/models.py
+index 2daf0dc..87821b0 100644
+--- a/backend/app/modules/purchase/models.py
++++ b/backend/app/modules/purchase/models.py
+@@ -31,6 +31,13 @@ MONEY_TOMAN = Numeric(14, 2)
+ ENERGY_KWH = Numeric(12, 3)
+ 
+ 
++class PurchaseType(str, enum.Enum):
++    "How the customer chooses to purchase electricity."
++
++    cash = "cash"
++    credit = "credit"
++
++
+ class OrderStatus(str, enum.Enum):
+     """From spec ┬د6 ("orders")."""
+ 
+@@ -60,6 +67,12 @@ class Order(Base):
+     calculated_price: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
+     pricing_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
+ 
++    purchase_type: Mapped[PurchaseType] = mapped_column(
++        SAEnum(PurchaseType, name="purchase_type", native_enum=True),
++        nullable=False,
++        default=PurchaseType.cash,
++    )
++
+     status: Mapped[OrderStatus] = mapped_column(
+         SAEnum(OrderStatus, name="order_status", native_enum=True),
+         nullable=False,
+@@ -100,3 +113,23 @@ class PricingConfig(Base):
+     updated_at: Mapped[datetime] = mapped_column(
+         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+     )
++
++class CreditRequestStatus(str, enum.Enum):
++    pending_review = "pending_review"
++
++
++class CreditRequest(Base):
++    __tablename__ = "credit_requests"
++
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
++    off_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
++    mid_peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
++    peak_kwh: Mapped[Decimal] = mapped_column(ENERGY_KWH, nullable=False)
++    period_start: Mapped[date] = mapped_column(Date, nullable=False)
++    period_end: Mapped[date] = mapped_column(Date, nullable=False)
++    total_price: Mapped[Decimal] = mapped_column(MONEY_TOMAN, nullable=False)
++    pricing_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
++    status: Mapped[CreditRequestStatus] = mapped_column(SAEnum(CreditRequestStatus, name="credit_request_status", native_enum=True), nullable=False, default=CreditRequestStatus.pending_review)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
++    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+diff --git a/backend/app/modules/purchase/pricing.py b/backend/app/modules/purchase/pricing.py
+index 5768e90..22d48cd 100644
+--- a/backend/app/modules/purchase/pricing.py
++++ b/backend/app/modules/purchase/pricing.py
+@@ -120,3 +120,74 @@ def get_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decima
+         _get_rate(RATE_KEYS["mid_peak"]),
+         _get_rate(RATE_KEYS["peak"]),
+     )
++
++def get_credit_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decimal]:
++    """Reads the three current credit time-of-use rates (in Toman per kWh) from pricing_config."""
++
++    def _get_rate(key: str) -> Decimal:
++        row = db.scalar(select(PricingConfig).where(PricingConfig.key == key))
++        if row is None:
++            raise PricingConfigMissingError(f"pricing_config row '{key}' is missing")
++        credit_rate = row.value.get("credit_rate")
++        if credit_rate is None:
++            raise PricingConfigMissingError(
++                f"pricing_config row '{key}' credit_rate is missing"
++            )
++        return Decimal(str(credit_rate))
++
++    return (
++        _get_rate(RATE_KEYS["off_peak"]),
++        _get_rate(RATE_KEYS["mid_peak"]),
++        _get_rate(RATE_KEYS["peak"]),
++    )
++
++def calculate_purchase_quotes(
++    off_peak_kwh: Decimal,
++    mid_peak_kwh: Decimal,
++    peak_kwh: Decimal,
++    cash_rates: tuple[Decimal, Decimal, Decimal],
++    credit_rates: tuple[Decimal, Decimal, Decimal],
++) -> dict[str, PurchasePriceResult]:
++    """Calculate purchase quotes for both cash and credit payment modes."""
++
++    cash_result = calculate_purchase_price(
++        off_peak_kwh=off_peak_kwh,
++        mid_peak_kwh=mid_peak_kwh,
++        peak_kwh=peak_kwh,
++        rate_off_peak=cash_rates[0],
++        rate_mid_peak=cash_rates[1],
++        rate_peak=cash_rates[2],
++    )
++
++    credit_result = calculate_purchase_price(
++        off_peak_kwh=off_peak_kwh,
++        mid_peak_kwh=mid_peak_kwh,
++        peak_kwh=peak_kwh,
++        rate_off_peak=credit_rates[0],
++        rate_mid_peak=credit_rates[1],
++        rate_peak=credit_rates[2],
++    )
++
++    return {
++        "cash": cash_result,
++        "credit": credit_result,
++    }
++
++def calculate_purchase_quotes_from_pricing_config(
++    db: Session,
++    off_peak_kwh: Decimal,
++    mid_peak_kwh: Decimal,
++    peak_kwh: Decimal,
++) -> dict[str, PurchasePriceResult]:
++    """Calculate cash and credit purchase quotes using rates from pricing_config."""
++
++    cash_rates = get_rates_from_pricing_config(db)
++    credit_rates = get_credit_rates_from_pricing_config(db)
++
++    return calculate_purchase_quotes(
++        off_peak_kwh=off_peak_kwh,
++        mid_peak_kwh=mid_peak_kwh,
++        peak_kwh=peak_kwh,
++        cash_rates=cash_rates,
++        credit_rates=credit_rates,
++    )
+diff --git a/backend/app/modules/purchase/router.py b/backend/app/modules/purchase/router.py
+index ec8a79f..5c7da34 100644
+--- a/backend/app/modules/purchase/router.py
++++ b/backend/app/modules/purchase/router.py
+@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
+ from sqlalchemy import select
+ from sqlalchemy.orm import Session
+ 
+-from app.core.deps import block_mock_payment_endpoint, get_current_user
++from app.core.deps import block_mock_payment_endpoint, get_current_user, require_role
+ from app.db.session import get_db
+ from app.modules.bills.models import Bill
+ from app.modules.integrations.payment_gateway import get_payment_gateway
+@@ -21,11 +21,13 @@ from app.modules.integrations.payment_gateway.zarinpal import (
+ )
+ from app.modules.notifications.models import NotificationChannel
+ from app.modules.notifications.service import send_notification
+-from app.modules.purchase.models import Order, OrderStatus
++from app.modules.purchase.models import CreditRequest, Order, OrderStatus, PurchaseType
+ from app.modules.purchase.pricing import (
+     PricingConfigMissingError,
+     PurchasePriceResult,
+     calculate_purchase_price,
++    calculate_purchase_quotes_from_pricing_config,
++    get_credit_rates_from_pricing_config,
+     get_rates_from_pricing_config,
+ )
+ from app.modules.purchase.schemas import (
+@@ -35,11 +37,15 @@ from app.modules.purchase.schemas import (
+     OrderPayOut,
+     OrderVerifyPaymentIn,
+     OrderVerifyPaymentOut,
++    PurchasePriceQuoteOut,
+     PurchaseQuoteIn,
++    CreditRequestCreateIn,
++    CreditRequestOut,
+     PurchaseQuoteOut,
+ )
+ from app.modules.purchase.service import (
+     OrderAlreadyResolvedError,
++    create_credit_request,
+     resolve_order_payment,
+ )
+ from app.modules.transactions.models import (
+@@ -51,7 +57,7 @@ from app.modules.transactions.service import (
+     get_payment_transaction_by_gateway_ref,
+     record_payment_transaction,
+ )
+-from app.modules.users.models import User
++from app.modules.users.models import User, UserRole
+ 
+ router = APIRouter(prefix="/purchase", tags=["purchase"])
+ 
+@@ -80,6 +86,35 @@ def _price_from_current_rates(
+     )
+ 
+ 
++def _price_from_purchase_type(
++    db: Session,
++    purchase_type: PurchaseType,
++    off_peak_kwh,
++    mid_peak_kwh,
++    peak_kwh,
++) -> PurchasePriceResult:
++    if purchase_type is PurchaseType.cash:
++        return _price_from_current_rates(
++            db, off_peak_kwh, mid_peak_kwh, peak_kwh
++        )
++
++    try:
++        rate_off_peak, rate_mid_peak, rate_peak = get_credit_rates_from_pricing_config(db)
++    except PricingConfigMissingError:
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="Pricing configuration is missing. Please contact support.",
++        )
++
++    return calculate_purchase_price(
++        off_peak_kwh,
++        mid_peak_kwh,
++        peak_kwh,
++        rate_off_peak,
++        rate_mid_peak,
++        rate_peak,
++    )
++
+ def _get_owned_order_or_404(
+     db: Session,
+     order_id: uuid.UUID,
+@@ -149,24 +184,40 @@ def get_purchase_quote(
+     current_user: User = Depends(get_current_user),
+ ) -> PurchaseQuoteOut:
+     """Pure price preview - reads pricing_config but never creates an order."""
+-    result = _price_from_current_rates(
+-        db,
+-        payload.off_peak_kwh,
+-        payload.mid_peak_kwh,
+-        payload.peak_kwh,
+-    )
++    try:
++        quotes = calculate_purchase_quotes_from_pricing_config(
++            db,
++            payload.off_peak_kwh,
++            payload.mid_peak_kwh,
++            payload.peak_kwh,
++        )
++    except PricingConfigMissingError:
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="Pricing configuration is missing. Please contact support.",
++        )
+ 
+     return PurchaseQuoteOut(
+-        total_price=result.total_price,
+-        pricing_breakdown=result.breakdown,
++        cash=PurchasePriceQuoteOut(
++            total_price=quotes["cash"].total_price,
++            pricing_breakdown=quotes["cash"].breakdown,
++        ),
++        credit=PurchasePriceQuoteOut(
++            total_price=quotes["credit"].total_price,
++            pricing_breakdown=quotes["credit"].breakdown,
++        ),
+     )
+ 
+ 
+-@router.post(
+-    "/orders",
+-    response_model=OrderOut,
+-    status_code=status.HTTP_201_CREATED,
+-)
++@router.post("/credit-requests", response_model=CreditRequestOut, status_code=status.HTTP_201_CREATED)
++def create_credit_purchase_request(payload: CreditRequestCreateIn, current_user: User = Depends(require_role(UserRole.customer)), db: Session = Depends(get_db)) -> CreditRequest:
++    try:
++        return create_credit_request(db, current_user.id, payload.off_peak_kwh, payload.mid_peak_kwh, payload.peak_kwh, payload.period_start, payload.period_end)
++    except PricingConfigMissingError:
++        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Pricing configuration is missing. Please contact support.")
++
++
++@router.post("/orders", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+ def create_order(
+     payload: OrderCreateIn,
+     current_user: User = Depends(get_current_user),
+@@ -186,8 +237,9 @@ def create_order(
+                 detail="Bill not found.",
+             )
+ 
+-    result = _price_from_current_rates(
++    result = _price_from_purchase_type(
+         db,
++        payload.purchase_type,
+         payload.off_peak_kwh,
+         payload.mid_peak_kwh,
+         payload.peak_kwh,
+@@ -196,6 +248,7 @@ def create_order(
+     order = Order(
+         user_id=current_user.id,
+         bill_id=payload.bill_id,
++        purchase_type=payload.purchase_type,
+         off_peak_kwh=payload.off_peak_kwh,
+         mid_peak_kwh=payload.mid_peak_kwh,
+         peak_kwh=payload.peak_kwh,
+@@ -309,11 +362,6 @@ def pay_order(
+     )
+ 
+ 
+-@router.post(
+-    "/orders/{order_id}/mock-confirm-payment",
+-    response_model=OrderOut,
+-)
+-
+ @router.post("/orders/{order_id}/continue-payment", response_model=OrderPayOut)
+ def continue_order_payment(
+     order_id: uuid.UUID,
+@@ -431,6 +479,7 @@ def cancel_order(
+     db.refresh(order)
+ 
+     return order
++@router.post("/orders/{order_id}/mock-confirm-payment", response_model=OrderOut)
+ def mock_confirm_payment(
+     order_id: uuid.UUID,
+     payload: OrderConfirmPaymentIn,
+@@ -702,4 +751,27 @@ def verify_order_payment(
+         order=order,
+         verified=False,
+         message=message,
+-    )
+\ No newline at end of file
++    )
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
+diff --git a/backend/app/modules/purchase/schemas.py b/backend/app/modules/purchase/schemas.py
+index b753078..cca3f99 100644
+--- a/backend/app/modules/purchase/schemas.py
++++ b/backend/app/modules/purchase/schemas.py
+@@ -7,7 +7,7 @@ from uuid import UUID
+ 
+ from pydantic import BaseModel, ConfigDict, Field, model_validator
+ 
+-from app.modules.purchase.models import OrderStatus
++from app.modules.purchase.models import OrderStatus, PurchaseType
+ 
+ CONFIRMABLE_STATUSES = (OrderStatus.paid, OrderStatus.failed)
+ 
+@@ -28,12 +28,18 @@ class PurchaseQuoteIn(BaseModel):
+         return self
+ 
+ 
+-class PurchaseQuoteOut(BaseModel):
++class PurchasePriceQuoteOut(BaseModel):
+     total_price: Decimal
+     pricing_breakdown: dict[str, Any]
+ 
+ 
++class PurchaseQuoteOut(BaseModel):
++    cash: PurchasePriceQuoteOut
++    credit: PurchasePriceQuoteOut
++
++
+ class OrderCreateIn(BaseModel):
++    purchase_type: PurchaseType = PurchaseType.cash
+     bill_id: UUID | None = None
+     off_peak_kwh: Decimal = Field(ge=0)
+     mid_peak_kwh: Decimal = Field(ge=0)
+@@ -50,6 +56,7 @@ class OrderCreateIn(BaseModel):
+ 
+ 
+ class OrderOut(BaseModel):
++    purchase_type: PurchaseType
+     model_config = ConfigDict(from_attributes=True)
+ 
+     id: UUID
+@@ -102,3 +109,35 @@ class OrderVerifyPaymentOut(BaseModel):
+     order: OrderOut
+     verified: bool
+     message: str
++
++
++
++class CreditRequestCreateIn(BaseModel):
++    off_peak_kwh: Decimal = Field(ge=0)
++    mid_peak_kwh: Decimal = Field(ge=0)
++    peak_kwh: Decimal = Field(ge=0)
++    period_start: date
++    period_end: date
++
++    @model_validator(mode="after")
++    def check_business_rules(self) -> "CreditRequestCreateIn":
++        _ensure_at_least_one_positive(self.off_peak_kwh, self.mid_peak_kwh, self.peak_kwh)
++        if self.period_end < self.period_start:
++            raise ValueError("period_end cannot be before period_start.")
++        return self
++
++
++class CreditRequestOut(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    id: UUID
++    off_peak_kwh: Decimal
++    mid_peak_kwh: Decimal
++    peak_kwh: Decimal
++    period_start: date
++    period_end: date
++    total_price: Decimal
++    pricing_breakdown: dict[str, Any]
++    status: str
++    created_at: datetime
++    updated_at: datetime
+diff --git a/backend/app/modules/purchase/service.py b/backend/app/modules/purchase/service.py
+index eac49e4..bdb145a 100644
+--- a/backend/app/modules/purchase/service.py
++++ b/backend/app/modules/purchase/service.py
+@@ -35,3 +35,18 @@ def resolve_order_payment(db: Session, order: Order, new_status: OrderStatus) ->
+     db.commit()
+     db.refresh(order)
+     return order
++
++from decimal import Decimal
++
++from app.modules.purchase.models import CreditRequest, CreditRequestStatus
++from app.modules.purchase.pricing import calculate_purchase_price, get_credit_rates_from_pricing_config
++
++
++def create_credit_request(db: Session, user_id, off_peak_kwh: Decimal, mid_peak_kwh: Decimal, peak_kwh: Decimal, period_start, period_end) -> CreditRequest:
++    rate_off_peak, rate_mid_peak, rate_peak = get_credit_rates_from_pricing_config(db)
++    result = calculate_purchase_price(off_peak_kwh, mid_peak_kwh, peak_kwh, rate_off_peak, rate_mid_peak, rate_peak)
++    request = CreditRequest(user_id=user_id, off_peak_kwh=off_peak_kwh, mid_peak_kwh=mid_peak_kwh, peak_kwh=peak_kwh, period_start=period_start, period_end=period_end, total_price=result.total_price, pricing_breakdown=result.breakdown, status=CreditRequestStatus.pending_review)
++    db.add(request)
++    db.commit()
++    db.refresh(request)
++    return request
