@@ -1,5 +1,5 @@
-"""
-Bills endpoints - spec §7 ("Bills") and behavior notes in §8 ("My Bills").
+﻿"""
+Bills endpoints - spec آ§7 ("Bills") and behavior notes in آ§8 ("My Bills").
 
 Every endpoint here only ever touches the *current* user's own bills -
 there is no way to view or edit someone else's bill through this router.
@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.modules.bills.models import Bill
-from app.modules.bills.schemas import BillCreate, BillOut, BillUpdate, MessageOut
+from app.modules.bills.services.reference_lookup import find_reference_bill
+from app.modules.bills.schemas import BillCreate, BillOut, BillUpdate, MessageOut, ReferenceInfo
 from app.modules.users.models import User
 
 router = APIRouter(prefix="/bills", tags=["bills"])
@@ -34,8 +35,23 @@ def _get_owned_bill_or_404(db: Session, bill_id: uuid.UUID, user_id: uuid.UUID) 
 def list_my_bills(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> list[Bill]:
-    return list(db.scalars(select(Bill).where(Bill.user_id == current_user.id).order_by(Bill.created_at.desc())))
+) -> list[BillOut]:
+    bills = list(
+        db.scalars(
+            select(Bill)
+            .where(Bill.user_id == current_user.id)
+            .order_by(Bill.created_at.desc())
+        )
+    )
+
+    result = []
+    for bill in bills:
+        item = BillOut.model_validate(bill)
+        reference = find_reference_bill(db, bill.subscription_id)
+        item.reference = ReferenceInfo.model_validate(reference) if reference else None
+        result.append(item)
+
+    return result
 
 
 @router.post("", response_model=BillOut, status_code=status.HTTP_201_CREATED)
@@ -53,7 +69,10 @@ def create_bill(
     db.add(bill)
     db.commit()
     db.refresh(bill)
-    return bill
+    result = BillOut.model_validate(bill)
+    reference = find_reference_bill(db, bill.subscription_id)
+    result.reference = ReferenceInfo.model_validate(reference) if reference else None
+    return result
 
 
 @router.patch("/{bill_id}", response_model=BillOut)
@@ -84,3 +103,12 @@ def delete_bill(
     db.delete(bill)
     db.commit()
     return MessageOut(message="Bill deleted.")
+
+
+
+
+
+
+
+
+

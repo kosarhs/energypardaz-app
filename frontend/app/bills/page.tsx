@@ -113,9 +113,8 @@ export default function BillsPage() {
     setAdding(true);
     try {
       const bill = await createBill(token, {
-        label: label.trim(),
+label: label.trim(),
         subscription_id: subscriptionId.trim(),
-        meter_number: meterNumber.trim() || null,
       });
       setBills((prev) => [bill, ...(prev ?? [])]);
       setLabel("");
@@ -236,20 +235,20 @@ export default function BillsPage() {
         <Card>
           <CardHeader title="افزودن قبض جدید" description="هر اشتراک/کنتور برق را با یک نام دلخواه ذخیره کنید." />
           <form onSubmit={handleAddBill} className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Input label="عنوان قبض" placeholder="مثلاً: کارخانه ۲ - خط اصلی" value={label} onChange={(e) => setLabel(e.target.value)} />
-              <Input
-                label="شناسه اشتراک"
-                placeholder="شناسه قبض برق"
-                value={subscriptionId}
-                onChange={(e) => setSubscriptionId(e.target.value)}
-              />
-              <Input
-                label="شماره کنتور (اختیاری)"
-                value={meterNumber}
-                onChange={(e) => setMeterNumber(e.target.value)}
-              />
-            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+  label="عنوان قبض"
+  placeholder="مثلاً کارخانه اصفهان"
+  value={label}
+  onChange={(e) => setLabel(e.target.value)}
+/>
+  <Input
+    label="شناسه قبض"
+    placeholder="شناسه قبض ۱۳ رقمی"
+    value={subscriptionId}
+    onChange={(e) => setSubscriptionId(e.target.value)}
+  />
+</div>
             {addError && <p className="text-body-sm text-danger">{addError}</p>}
             <div>
               <Button type="submit" disabled={adding} className="gap-2">
@@ -272,6 +271,10 @@ export default function BillsPage() {
                 <tr className="text-caption text-ink-500">
                   <th className="px-6 py-3 font-medium">عنوان</th>
                   <th className="px-6 py-3 font-medium">شناسه اشتراک</th>
+                  <th className="px-6 py-3 font-medium">نام مشترک</th>
+                  <th className="px-6 py-3 font-medium">قدرت قراردادی</th>
+                  <th className="px-6 py-3 font-medium">تعرفه</th>
+                  <th className="px-6 py-3 font-medium">مالک شبکه</th>
                   <th className="px-6 py-3 font-medium">شماره کنتور</th>
                   <th className="px-6 py-3 font-medium">وضعیت</th>
                   <th className="px-6 py-3 font-medium">تاریخ ثبت</th>
@@ -338,6 +341,10 @@ export default function BillsPage() {
                         <>
                           <td className="px-6 py-4 text-body-sm font-medium text-ink-900">{bill.label}</td>
                           <td className="px-6 py-4 text-body-sm text-ink-700">{bill.subscription_id}</td>
+                          <td className="px-6 py-4 text-body-sm text-ink-700">{bill.reference?.customer_name ?? "—"}</td>
+                          <td className="px-6 py-4 text-body-sm text-ink-700">{bill.reference?.contractual_power ?? "—"}</td>
+                          <td className="px-6 py-4 text-body-sm text-ink-700">{bill.reference?.tariff ?? "—"}</td>
+                          <td className="px-6 py-4 text-body-sm text-ink-700">{bill.reference?.grid_owner ?? "—"}</td>
                           <td className="px-6 py-4 text-body-sm text-ink-700">{bill.meter_number ?? "—"}</td>
                           <td className="px-6 py-4">
                             <Badge variant={bill.is_active ? "success" : "neutral"}>

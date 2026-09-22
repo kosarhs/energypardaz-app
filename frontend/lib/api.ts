@@ -282,6 +282,14 @@ export async function fetchInvoicePdfBlob(accessToken: string, invoiceId: string
   return response.blob();
 }
 
+export interface ReferenceInfo {
+  customer_name: string | null;
+  subscription_id: string;
+  contractual_power: string | null;
+  tariff: string | null;
+  grid_owner: string | null;
+}
+
 export interface Bill {
   id: string;
   label: string;
@@ -289,6 +297,7 @@ export interface Bill {
   meter_number: string | null;
   is_active: boolean;
   created_at: string;
+  reference: ReferenceInfo | null;
 }
 
 export function getBills(accessToken: string): Promise<Bill[]> {
@@ -1187,6 +1196,7 @@ export function getAdminCustomerCredit(accessToken: string, customerId: string):
 export function updateAdminCustomerCredit(accessToken: string, customerId: string, payload: { credit_limit: string; repayment_days: number }): Promise<AdminCustomerCredit> { return authSend(`/admin/customers/${customerId}/credit`, accessToken, "PATCH", payload); }
 export function approveAdminCreditRequest(accessToken: string, requestId: string, payload: { credit_limit: string; repayment_days: number; note?: string | null }): Promise<AdminCreditRequestAction> { return authSend(`/admin/credit-requests/${requestId}/approve`, accessToken, "POST", payload); }
 export function rejectAdminCreditRequest(accessToken: string, requestId: string, note?: string | null): Promise<AdminCreditRequestAction> { const query = note ? `?note=${encodeURIComponent(note)}` : ""; return authSend(`/admin/credit-requests/${requestId}/reject${query}`, accessToken, "POST"); }
+
 
 
 
