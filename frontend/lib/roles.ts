@@ -66,6 +66,7 @@ export function redirectStaffAwayFromCustomerPage(
  * actual enforcement (`admin/router.py`'s `SUPER_ADMIN_ONLY`).
  */
 export const AdminPermission = {
+  orders: (role: UserRole) => role === "super_admin",
   /** `/admin` - aggregate dashboard, visible to any staff role (each sees a scoped subset of the same metrics). */
   dashboard: (role: UserRole) => isStaffRole(role),
   /** `/admin/users` - user management, `super_admin` only. */

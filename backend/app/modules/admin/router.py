@@ -75,6 +75,7 @@ from app.modules.admin.schemas import (
     AdminTicketOut,
     AdminTicketUpdateIn,
     AdminUserOut,
+    AdminOrderOut,
     AdminUserUpdateIn,
     AdminWalletWithdrawalOut,
     AuditLogOut,
@@ -420,6 +421,45 @@ def get_customer_overview(
     )
 
 
+@router.get("/orders", response_model=list[AdminOrderOut])
+def list_all_orders(
+    current_admin: User = Depends(require_role(*SUPER_ADMIN_ONLY)),
+    db: Session = Depends(get_db),
+) -> list[AdminOrderOut]:
+    rows = db.execute(
+        select(Order, User, Bill)
+        .join(User, User.id == Order.user_id)
+        .outerjoin(Bill, Bill.id == Order.bill_id)
+        .order_by(Order.created_at.desc())
+    ).all()
+
+    return [
+        AdminOrderOut(
+            id=order.id,
+            customer_id=user.id,
+            phone_number=user.phone_number,
+            full_name=user.full_name,
+            company_name=user.company_name,
+            bill_id=order.bill_id,
+            bill_label=bill.label if bill else None,
+            subscription_id=bill.subscription_id if bill else None,
+            off_peak_kwh=order.off_peak_kwh,
+            mid_peak_kwh=order.mid_peak_kwh,
+            peak_kwh=order.peak_kwh,
+            green_kwh=order.green_kwh,
+            uninterruptible_kwh=order.uninterruptible_kwh,
+            period_start=order.period_start,
+            period_end=order.period_end,
+            total_price=order.calculated_price,
+            pricing_breakdown=order.pricing_breakdown,
+            purchase_type=order.purchase_type,
+            status=order.status,
+            paid_at=order.paid_at,
+            created_at=order.created_at,
+            updated_at=order.updated_at,
+        )
+        for order, user, bill in rows
+    ]
 @router.get("/customers/{customer_id}/orders", response_model=list[OrderOut])
 def list_customer_orders(
     customer_id: uuid.UUID,

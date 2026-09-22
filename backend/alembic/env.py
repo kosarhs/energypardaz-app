@@ -22,6 +22,7 @@ from app.db.base import Base
 # them (they register themselves on `Base.metadata` just by being imported).
 from app.modules.admin.models import AuditLog  # noqa: F401
 from app.modules.bills.models import Bill  # noqa: F401
+from app.modules.bills.reference_models import ReferenceCustomer  # noqa: F401
 from app.modules.invoices.models import Invoice  # noqa: F401
 from app.modules.departments.models import Department  # noqa: F401
 from app.modules.notifications.models import Notification  # noqa: F401

@@ -59,6 +59,33 @@ class AdminCreditRequestOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+class AdminOrderOut(BaseModel):
+    id: UUID
+    customer_id: UUID
+    phone_number: str
+    full_name: str | None
+    company_name: str | None
+
+    bill_id: UUID | None
+    bill_label: str | None
+    subscription_id: str | None
+
+    off_peak_kwh: Decimal
+    mid_peak_kwh: Decimal
+    peak_kwh: Decimal
+    green_kwh: Decimal
+    uninterruptible_kwh: Decimal
+
+    period_start: date
+    period_end: date
+    total_price: Decimal
+    pricing_breakdown: dict[str, Any]
+
+    purchase_type: str
+    status: str
+    paid_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
 
 
 class AdminCreditRequestDetailOut(AdminCreditRequestOut):

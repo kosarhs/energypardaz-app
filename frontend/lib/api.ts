@@ -406,6 +406,17 @@ export interface Order {
   updated_at: string;
 }
 
+export interface AdminOrder extends Order {
+  customer_id: string;
+  phone_number: string;
+  full_name: string | null;
+  company_name: string | null;
+  bill_label: string | null;
+  subscription_id: string | null;
+  green_kwh: string;
+  uninterruptible_kwh: string;
+  purchase_type: "cash" | "credit";
+}
 export function createCreditRequest(accessToken: string, payload: { off_peak_kwh: string; mid_peak_kwh: string; peak_kwh: string; green_kwh: string; uninterruptible_kwh: string; period_start: string; period_end: string }): Promise<CreditRequest> {
   return authSend("/purchase/credit-requests", accessToken, "POST", payload);
 }
@@ -1088,7 +1099,9 @@ export function getAdminCustomerOverview(accessToken: string, customerId: string
 export function getAdminCustomerOrders(accessToken: string, customerId: string): Promise<Order[]> {
   return authGet(`/admin/customers/${customerId}/orders`, accessToken);
 }
-
+export function getAdminOrders(accessToken: string): Promise<AdminOrder[]> 
+{  return authGet("/admin/orders", accessToken);
+}
 export function getAdminCustomerConsumption(
   accessToken: string,
   customerId: string,

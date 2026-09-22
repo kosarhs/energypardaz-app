@@ -12,6 +12,7 @@ import {
   Ticket as TicketIcon,
   TrendingUp,
   Users,
+  ShoppingCart,
   Wallet,
 } from "lucide-react";
 
@@ -47,6 +48,7 @@ const ALL_QUICK_LINKS: (QuickLink & { permission: keyof typeof AdminPermission }
   { href: "/admin/users", label: "کاربران", description: "مدیریت حساب‌های کاربری", icon: <Users size={20} />, permission: "users" },
   { href: "/admin/departments", label: "بخش‌ها", description: "مدیریت بخش‌های سازمانی", icon: <Building2 size={20} />, permission: "departments" },
   { href: "/admin/finance", label: "مالی", description: "تراکنش‌ها و برداشت‌های کیف پول", icon: <Wallet size={20} />, permission: "finance" },
+  { href: "/admin/orders", label: "خریدهای کاربران", description: "مشاهده خریدهای نقدی و اعتباری کاربران", icon: <ShoppingCart size={20} />, permission: "orders" },
   { href: "/admin/pricing", label: "قیمت‌گذاری", description: "ویرایش نرخ‌های مصرف", icon: <SlidersHorizontal size={20} />, permission: "pricing" },
   { href: "/admin/reports", label: "گزارش‌ها", description: "گزارش فروش و پشتیبانی", icon: <BarChart3 size={20} />, permission: "reports" },
 ];
