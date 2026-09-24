@@ -66,12 +66,17 @@ def create_bill(
         subscription_id=payload.subscription_id,
         meter_number=payload.meter_number,
     )
+
     db.add(bill)
     db.commit()
     db.refresh(bill)
+
     result = BillOut.model_validate(bill)
     reference = find_reference_bill(db, bill.subscription_id)
-    result.reference = ReferenceInfo.model_validate(reference) if reference else None
+
+    if reference:
+        result.reference = ReferenceInfo.model_validate(reference)
+
     return result
 
 

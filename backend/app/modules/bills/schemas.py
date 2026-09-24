@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from app.modules.bills.validation import validate_subscription_id
+
 
 class ReferenceInfo(BaseModel):
     customer_name: str | None = None
@@ -40,14 +42,7 @@ class BillCreate(BaseModel):
     @field_validator("subscription_id")
     @classmethod
     def validate_subscription_id(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("This field cannot be empty.")
-        if not v.isdigit() or len(v) != 13:
-            raise ValueError("شناسه قبض باید دقیقاً ۱۳ رقم باشد.")
-        if v[11] != "2":
-            raise ValueError("رقم دوازدهم شناسه قبض باید ۲ باشد.")
-        return v
+        return validate_subscription_id(v)
 
 
 class BillUpdate(BaseModel):
@@ -70,14 +65,7 @@ class BillUpdate(BaseModel):
     def validate_subscription_id(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        v = v.strip()
-        if not v:
-            raise ValueError("This field cannot be empty.")
-        if not v.isdigit() or len(v) != 13:
-            raise ValueError("شناسه قبض باید دقیقاً ۱۳ رقم باشد.")
-        if v[11] != "2":
-            raise ValueError("رقم دوازدهم شناسه قبض باید ۲ باشد.")
-        return v
+        return validate_subscription_id(v)
 
 
 class MessageOut(BaseModel):
