@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-
+import { useEffect, useState, type FormEvent } from "react";
 import { AuthShell } from "@/components/layout/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -75,6 +74,16 @@ function OtpLoginForm({
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resendCountdown, setResendCountdown] = useState(0);
+  useEffect(() => {
+  if (resendCountdown <= 0) return;
+
+  const timer = setInterval(() => {
+    setResendCountdown((prev) => Math.max(prev - 1, 0));
+  }, 1000);
+
+  return () => clearInterval(timer);
+}, [resendCountdown]);
 
   async function handleSendCode(e: FormEvent) {
     e.preventDefault();
@@ -89,6 +98,7 @@ function OtpLoginForm({
     try {
       await requestOtp(phoneNumber.trim());
       setStep("code");
+      setResendCountdown(120);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
@@ -118,56 +128,89 @@ function OtpLoginForm({
   }
 
   if (step === "phone") {
-    return (
-      <form onSubmit={handleSendCode} className="flex flex-col gap-4">
-        <Input
-          label="شماره موبایل"
-          type="tel"
-          inputMode="tel"
-          placeholder="مثلاً: 09121234567"
-          value={phoneNumber}
-          onChange={(e) => setPhoneNumber(e.target.value)}
-        />
-        <ErrorText message={error} />
-        <Button type="submit" disabled={loading} className="w-full">
-          {loading ? "در حال ارسال..." : "ارسال کد تایید"}
-        </Button>
-      </form>
-    );
-  }
-
   return (
-    <form onSubmit={handleVerify} className="flex flex-col gap-4">
-      <p className="text-body-sm text-ink-500">
-        کد تایید به شماره <span className="font-medium text-ink-700">{phoneNumber}</span> ارسال شد.
-      </p>
+    <form onSubmit={handleSendCode} className="flex flex-col gap-4">
       <Input
-        label="کد تایید"
-        type="text"
-        inputMode="numeric"
-        placeholder="کد ۵ رقمی"
-        value={code}
-        onChange={(e) => setCode(e.target.value)}
-        autoFocus
+        label="شماره موبایل"
+        type="tel"
+        inputMode="tel"
+        placeholder="مثلاً: 09121234567"
+        value={phoneNumber}
+        onChange={(e) => setPhoneNumber(e.target.value)}
       />
       <ErrorText message={error} />
       <Button type="submit" disabled={loading} className="w-full">
-        {loading ? "در حال بررسی..." : "تایید و ورود"}
+        {loading ? "در حال ارسال..." : "ارسال کد تایید"}
       </Button>
+    </form>
+  );
+}
+
+return (
+  <form onSubmit={handleVerify} className="flex flex-col gap-4">
+    <p className="text-body-sm text-ink-500">
+      کد تایید به شماره <span className="font-medium text-ink-700">{phoneNumber}</span> ارسال شد.
+    </p>
+
+    <Input
+      label="کد تایید"
+      type="text"
+      inputMode="numeric"
+      placeholder="کد ۵ رقمی"
+      value={code}
+      onChange={(e) => setCode(e.target.value)}
+      autoFocus
+    />
+
+    <ErrorText message={error} />
+
+    <Button type="submit" disabled={loading} className="w-full">
+      {loading ? "در حال بررسی..." : "تایید و ورود"}
+    </Button>
+
+    {resendCountdown > 0 ? (
+      <p className="text-center text-body-sm text-ink-500">
+        ارسال مجدد کد تا {Math.floor(resendCountdown / 60)}:
+        {String(resendCountdown % 60).padStart(2, "0")} دقیقه دیگر
+      </p>
+    ) : (
       <Button
         type="button"
         variant="ghost"
         className="w-full"
-        onClick={() => {
-          setStep("phone");
-          setCode("");
+        onClick={async () => {
           setError(null);
+          setLoading(true);
+          try {
+            await requestOtp(phoneNumber.trim());
+            setResendCountdown(120);
+          } catch (err) {
+            setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
+          } finally {
+            setLoading(false);
+          }
         }}
+        disabled={loading}
       >
-        تغییر شماره موبایل
+        ارسال مجدد کد
       </Button>
-    </form>
-  );
+    )}
+
+    <Button
+      type="button"
+      variant="ghost"
+      className="w-full"
+      onClick={() => {
+        setStep("phone");
+        setCode("");
+        setError(null);
+      }}
+    >
+      تغییر شماره موبایل
+    </Button>
+  </form>
+);
+
 }
 
 function PasswordLoginForm({
