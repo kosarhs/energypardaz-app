@@ -30,6 +30,7 @@ export const mainNavItems: SidebarNavItem[] = [
   { label: "فاکتورها", href: "/invoices", icon: <Receipt size={18} /> },
   { label: "تراکنش‌ها", href: "/transactions", icon: <ArrowLeftRight size={18} /> },
   { label: "پشتیبانی", href: "/support", icon: <LifeBuoy size={18} /> },
+  { label: "حساب کاربری", href: "/profile", icon: <Settings size={18} /> },
 ];
 
 /**

@@ -19,6 +19,10 @@ class UserMeOut(BaseModel):
     national_id_or_reg: str | None
     full_name: str | None
     company_name: str | None
+    email: str | None
+    landline: str | None
+    address: str | None
+    profile_completed: bool
     role: UserRole
     # Only meaningful for `support_agent`/`dept_admin` - which department's
     # tickets this account is scoped to (spec §10). Exposed on `/users/me`
@@ -51,10 +55,21 @@ class UserMeUpdate(BaseModel):
 
     full_name: str | None = None
     company_name: str | None = None
+    email: str | None = None
+    landline: str | None = None
+    address: str | None = None
     national_id_or_reg: str | None = None
     username: str | None = None
 
-    @field_validator("full_name", "company_name", "national_id_or_reg", "username")
+    @field_validator(
+    "full_name",
+    "company_name",
+    "national_id_or_reg",
+    "username",
+    "email",
+    "landline",
+    "address",
+)
     @classmethod
     def blank_to_none(cls, v: str | None) -> str | None:
         """Treat an empty/whitespace-only string the same as "not provided"."""

@@ -50,7 +50,25 @@ def update_my_profile(
     updates = payload.model_dump(exclude_unset=True)
 
     for field, value in updates.items():
-        setattr(current_user, field, value)
+            setattr(current_user, field, value)
+
+    required_profile_fields = {
+        "full_name": current_user.full_name,
+        "company_name": current_user.company_name,
+        "national_id_or_reg": current_user.national_id_or_reg,
+        "email": current_user.email,
+        "landline": current_user.landline,
+        "address": current_user.address,
+    }
+
+    missing_fields = [
+        field
+        for field, value in required_profile_fields.items()
+        if value is None or not value.strip()
+    ]
+
+    current_user.profile_completed = len(missing_fields) == 0
+
 
     try:
         db.commit()

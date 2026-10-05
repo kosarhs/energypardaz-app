@@ -73,6 +73,10 @@ export interface Me {
   national_id_or_reg: string | null;
   full_name: string | null;
   company_name: string | null;
+  email: string | null;
+  landline: string | null;
+  address: string | null;
+  profile_completed: boolean;
   role: UserRole;
   organization_id: string | null;
   department_id: string | null;
@@ -134,7 +138,15 @@ export function getMe(accessToken: string): Promise<Me> {
 
 export function updateMe(
   accessToken: string,
-  patch: Partial<{ username: string; full_name: string; company_name: string; national_id_or_reg: string }>
+  patch: Partial<{
+    username: string;
+    full_name: string;
+    company_name: string;
+    national_id_or_reg: string;
+    email: string;
+    landline: string;
+    address: string;
+  }>
 ): Promise<Me> {
   return request("/users/me", {
     method: "PATCH",

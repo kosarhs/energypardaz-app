@@ -137,7 +137,11 @@ def verify_otp_code(payload: OTPVerifyIn, request: Request, db: Session = Depend
     user = db.scalar(select(User).where(User.phone_number == payload.phone_number))
     if user is None:
         # First time we've seen this phone number - create the account now.
-        user = User(phone_number=payload.phone_number, role=UserRole.customer)
+        user = User(
+    phone_number=payload.phone_number,
+    role=UserRole.customer,
+    profile_completed=False,
+)
         db.add(user)
         db.commit()
         db.refresh(user)

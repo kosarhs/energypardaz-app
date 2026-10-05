@@ -25,14 +25,27 @@ export default function LoginPage() {
    * do with `/set-password`, which is a customer-only onboarding nudge);
    * everyone else follows the existing has-password branch.
    */
-  function afterLogin(accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) {
-    saveTokens(accessToken, refreshToken);
-    if (homeRouteForRole(role) === "/admin") {
-      router.push("/admin");
-      return;
-    }
-    router.push(hasPassword ? "/dashboard" : "/set-password");
+  function afterLogin(
+  accessToken: string,
+  refreshToken: string,
+  hasPassword: boolean,
+  role: UserRole,
+  profileCompleted: boolean
+) {
+  saveTokens(accessToken, refreshToken);
+
+  if (homeRouteForRole(role) === "/admin") {
+    router.push("/admin");
+    return;
   }
+
+  if (!profileCompleted) {
+    router.push("/profile");
+    return;
+  }
+
+  router.push(hasPassword ? "/dashboard" : "/set-password");
+}
 
   return (
     <AuthShell
@@ -67,7 +80,8 @@ function ErrorText({ message }: { message: string | null }) {
 function OtpLoginForm({
   onLoggedIn,
 }: {
-  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) => void;
+  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole ,profileCompleted: boolean
+) => void;
 }) {
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -119,7 +133,13 @@ function OtpLoginForm({
     try {
       const tokens = await verifyOtp(phoneNumber.trim(), code.trim());
       const me = await getMe(tokens.access_token);
-      onLoggedIn(tokens.access_token, tokens.refresh_token, me.has_password, me.role);
+      onLoggedIn(
+  tokens.access_token,
+  tokens.refresh_token,
+  me.has_password,
+  me.role,
+  me.profile_completed
+);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {
@@ -216,8 +236,14 @@ return (
 function PasswordLoginForm({
   onLoggedIn,
 }: {
-  onLoggedIn: (accessToken: string, refreshToken: string, hasPassword: boolean, role: UserRole) => void;
-}) {
+  onLoggedIn: (
+    accessToken: string,
+    refreshToken: string,
+    hasPassword: boolean,
+    role: UserRole,
+    profileCompleted: boolean
+  ) => void;
+})  {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -239,7 +265,13 @@ function PasswordLoginForm({
       // password set, but role branching still requires knowing WHO just
       // logged in - one extra call, same as the OTP path above.
       const me = await getMe(tokens.access_token);
-      onLoggedIn(tokens.access_token, tokens.refresh_token, true, me.role);
+      onLoggedIn(
+  tokens.access_token,
+  tokens.refresh_token,
+  true,
+  me.role,
+  me.profile_completed
+);
     } catch (err) {
       setError(err instanceof ApiError ? toPersianMessage(err.message) : toPersianMessage(null));
     } finally {

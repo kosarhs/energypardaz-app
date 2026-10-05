@@ -54,6 +54,10 @@ class User(Base):
     national_id_or_reg: Mapped[str | None] = mapped_column(String(50), nullable=True)
     full_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     company_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    landline: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    profile_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     role: Mapped[UserRole] = mapped_column(
         SAEnum(UserRole, name="user_role", native_enum=True),

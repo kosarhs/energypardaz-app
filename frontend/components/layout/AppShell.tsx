@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
+import { ProfileCompletionGuard } from "@/components/auth/ProfileCompletionGuard";
 import { Navbar } from "./Navbar";
 import { Sidebar, type SidebarNavItem } from "./Sidebar";
 
@@ -19,7 +20,7 @@ export function AppShell({
   variant?: "customer" | "staff";
   children: ReactNode;
 }) {
-  return (
+  const content = (
     <div className="flex min-h-screen">
       <Sidebar items={navItems} footer={sidebarFooter} variant={variant} />
       <div className="flex flex-1 flex-col">
@@ -27,7 +28,6 @@ export function AppShell({
           breadcrumb={breadcrumb}
           actions={
             <>
-              {/* Only the customer-facing shell gets the bell - staff/admin has no "own notifications" concept yet. */}
               {variant === "customer" && <NotificationBell />}
               {actions}
             </>
@@ -37,4 +37,10 @@ export function AppShell({
       </div>
     </div>
   );
+
+  if (variant === "staff") {
+    return content;
+  }
+
+  return <ProfileCompletionGuard>{content}</ProfileCompletionGuard>;
 }
