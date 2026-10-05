@@ -31,6 +31,7 @@ from app.modules.purchase.pricing import (
     calculate_purchase_quotes_from_pricing_config,
     get_credit_rates_from_pricing_config,
     get_rates_from_pricing_config,
+    get_rates_updated_at,
 )
 from app.modules.purchase.schemas import (
     OrderConfirmPaymentIn,
@@ -67,6 +68,7 @@ router = APIRouter(prefix="/purchase", tags=["purchase"])
 def get_purchase_rates(db: Session = Depends(get_db)) -> dict[str, str]:
     try:
         rates = get_rates_from_pricing_config(db)
+        updated_at = get_rates_updated_at(db)
     except PricingConfigMissingError:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -79,6 +81,7 @@ def get_purchase_rates(db: Session = Depends(get_db)) -> dict[str, str]:
         "peak": str(rates[2]),
         "green": str(rates[3]),
         "uninterruptible": str(rates[4]),
+        "updated_at": updated_at.isoformat(),
     }
 
 def _price_from_current_rates(

@@ -32,8 +32,10 @@ import {
 import { clearTokens, getAccessToken, getRefreshToken } from "@/lib/auth-storage";
 import { toPersianMessage } from "@/lib/errors";
 import { formatDateTime, formatNumber, formatToman } from "@/lib/format";
+import { cn } from "@/lib/cn";
 import { mainNavItems } from "@/lib/navigation";
 import { redirectStaffAwayFromCustomerPage } from "@/lib/roles";
+import { toJalaali, toGregorian } from "jalaali-js";
 
 const STATUS_LABEL: Record<Order["status"], string> = {
     draft: "پیش‌نویس",
@@ -70,7 +72,100 @@ function firstOfMonthIso(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   return `${y}-${m}-01`;
 }
+function buildIsoDate(gy: number, gm: number, gd: number): string {
+  return `${gy}-${String(gm).padStart(2, "0")}-${String(gd).padStart(2, "0")}`;
+}
 
+function jalaliMonthRange(offset: number): {
+  start: string;
+  end: string;
+  label: string;
+} {
+  const now = new Date();
+  const { jy, jm } = toJalaali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+
+  let targetYear = jy;
+  let targetMonth = jm + offset;
+
+  if (targetMonth < 1) {
+    targetMonth += 12;
+    targetYear -= 1;
+  }
+
+  if (targetMonth > 12) {
+    targetMonth -= 12;
+    targetYear += 1;
+  }
+
+  const startGregorian = toGregorian(targetYear, targetMonth, 1);
+  const endDay = targetMonth <= 6 ? 31 : targetMonth <= 11 ? 30 : 29;
+  const endGregorian = toGregorian(targetYear, targetMonth, endDay);
+
+  const monthNames = [
+    "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+    "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
+  ];
+
+  return {
+    start: buildIsoDate(startGregorian.gy, startGregorian.gm, startGregorian.gd),
+    end: buildIsoDate(endGregorian.gy, endGregorian.gm, endGregorian.gd),
+    label: `${monthNames[targetMonth - 1]} ${targetYear}`,
+  };
+}
+function jalaliWeekRange(offset: number): {
+  start: string;
+  end: string;
+  label: string;
+} {
+  const now = new Date();
+  const { jy, jm, jd } = toJalaali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+
+  const today = new Date(
+    toGregorian(jy, jm, jd).gy,
+    toGregorian(jy, jm, jd).gm - 1,
+    toGregorian(jy, jm, jd).gd
+  );
+
+  const dayOfWeek = today.getDay();
+  const daysFromSaturday = (dayOfWeek + 1) % 7;
+
+  today.setDate(today.getDate() - daysFromSaturday + offset * 7);
+
+  const startJ = toJalaali(
+    today.getFullYear(),
+    today.getMonth() + 1,
+    today.getDate()
+  );
+
+  const end = new Date(today);
+  end.setDate(end.getDate() + 6);
+
+  const endJ = toJalaali(
+    end.getFullYear(),
+    end.getMonth() + 1,
+    end.getDate()
+  );
+
+  const startG = toGregorian(startJ.jy, startJ.jm, startJ.jd);
+  const endG = toGregorian(endJ.jy, endJ.jm, endJ.jd);
+
+  return {
+    start: buildIsoDate(startG.gy, startG.gm, startG.gd),
+    end: buildIsoDate(endG.gy, endG.gm, endG.gd),
+    label: `هفته از ${startJ.jd} ${[
+      "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+      "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
+    ][startJ.jm - 1]} ${startJ.jy}`,
+  };
+}
 export default function PurchasePage() {
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
@@ -85,6 +180,7 @@ export default function PurchasePage() {
   const [peak, setPeak] = useState("");
   const [green, setGreen] = useState("");
   const [uninterruptible, setUninterruptible] = useState("");
+  const [periodMode, setPeriodMode] = useState<"manual" | "monthly" | "weekly">("manual");
   const [greenEligibility, setGreenEligibility] = useState<number | null>(null);
   const [periodStart, setPeriodStart] = useState(firstOfMonthIso());
   const [periodEnd, setPeriodEnd] = useState(todayIso());
@@ -98,12 +194,13 @@ export default function PurchasePage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState<string | null>(null);
-  const [purchaseRates, setPurchaseRates] = useState<{
+const [purchaseRates, setPurchaseRates] = useState<{
   off_peak: string;
   mid_peak: string;
   peak: string;
   green: string;
   uninterruptible: string;
+  updated_at: string;
 } | null>(null);
   useEffect(() => {
     const token = getAccessToken();
@@ -393,16 +490,44 @@ export default function PurchasePage() {
         ["mid_peak", "میان‌باری"],
         ["peak", "پرباری"],
         ["green", "برق سبز"],
-        ["uninterruptible", " برق قطع نشو"],
+        ["uninterruptible", "برق قطع‌نشو"],
       ].map(([key, label]) => (
         <div key={key} className="px-5 py-3 text-center">
-          <div className="text-caption text-ink-500">{label}</div>
-          <div className="mt-1 text-body font-semibold text-ink-900">
-            {Number(purchaseRates[key as keyof typeof purchaseRates]).toLocaleString("fa-IR")} تومان
+          <div
+            className={cn(
+              "text-caption",
+              ["off_peak", "mid_peak", "peak"].includes(key)
+                ? "font-bold text-primary-700"
+                : "text-ink-500"
+            )}
+          >
+            {label}
           </div>
-          <div className="text-caption text-ink-500">به ازای هر کیلووات‌ساعت</div>
+
+          <div
+            className={cn(
+              "mt-1 text-body font-semibold",
+              ["off_peak", "mid_peak", "peak"].includes(key)
+                ? "text-primary-700"
+                : "text-ink-900"
+            )}
+          >
+            {Number(
+              purchaseRates[key as keyof typeof purchaseRates]
+            ).toLocaleString("fa-IR")}{" "}
+            تومان
+          </div>
+
+          <div className="text-caption text-ink-500">
+            به ازای هر کیلووات‌ساعت
+          </div>
         </div>
       ))}
+    </div>
+
+    <div className="border-t border-border px-5 py-2 text-right text-caption text-ink-500">
+      آخرین به‌روزرسانی نرخ‌ها:{" "}
+      {new Date(purchaseRates.updated_at).toLocaleDateString("fa-IR")}
     </div>
   </div>
 )}
@@ -456,8 +581,125 @@ export default function PurchasePage() {
   clearQuote();
 }} />
                <Input label="برق سبز (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
-               <Input label="برق قطع‌نشو (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={uninterruptible} onChange={(e) => { setUninterruptible(e.target.value); clearQuote(); }} />
+               <Input
+  label="برق قطع‌نشو (kWh)"
+  type="number"
+  min={0}
+  step="0.001"
+  inputMode="decimal"
+  value={uninterruptible}
+  onChange={(e) => {
+    const value = e.target.value;
+    setUninterruptible(value);
+
+    clearQuote();
+  }}
+/>
              </div>
+             <div className="flex flex-col gap-3">
+  <span className="text-body-sm font-medium text-ink-700">
+    انتخاب بازه مصرف
+  </span>
+
+  <div className="grid grid-cols-3 gap-2">
+    <button
+      type="button"
+      onClick={() => setPeriodMode("manual")}
+      className={cn(
+        "h-10 rounded-xl border text-body-sm font-medium transition-colors",
+        periodMode === "manual"
+          ? "border-primary-500 bg-primary-light text-primary-dark"
+          : "border-border bg-surface text-ink-700 hover:bg-surface-muted"
+      )}
+    >
+      دستی
+    </button>
+
+    <button
+      type="button"
+      onClick={() => setPeriodMode("monthly")}
+      className={cn(
+        "h-10 rounded-xl border text-body-sm font-medium transition-colors",
+        periodMode === "monthly"
+          ? "border-primary-500 bg-primary-light text-primary-dark"
+          : "border-border bg-surface text-ink-700 hover:bg-surface-muted",
+        
+      )}
+    >
+      ماهانه
+    </button>
+
+    <button
+      type="button"
+      onClick={() => setPeriodMode("weekly")}
+      className={cn(
+        "h-10 rounded-xl border text-body-sm font-medium transition-colors",
+        periodMode === "weekly"
+          ? "border-primary-500 bg-primary-light text-primary-dark"
+          : "border-border bg-surface text-ink-700 hover:bg-surface-muted",
+        
+      )}
+    >
+      هفتگی
+    </button>
+  </div>
+
+  {periodMode === "monthly" && (
+    <div className="grid grid-cols-3 gap-2">
+      {[-1, 0, 1].map((offset) => {
+        const option = jalaliMonthRange(offset);
+
+        return (
+          <button
+            key={offset}
+            type="button"
+            onClick={() => {
+              setPeriodStart(option.start);
+              setPeriodEnd(option.end);
+              clearQuote();
+            }}
+            className={cn(
+              "min-h-10 rounded-xl border px-2 text-body-sm transition-colors",
+              periodStart === option.start && periodEnd === option.end
+                ? "border-primary-500 bg-primary-light font-medium text-primary-dark"
+                : "border-border bg-surface text-ink-700 hover:bg-surface-muted"
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  )}
+
+  {periodMode === "weekly" && (
+    <div className="grid grid-cols-2 gap-2">
+      {[0, 1].map((offset) => {
+        const option = jalaliWeekRange(offset);
+
+        return (
+          <button
+            key={offset}
+            type="button"
+            onClick={() => {
+              setPeriodStart(option.start);
+              setPeriodEnd(option.end);
+              clearQuote();
+            }}
+            className={cn(
+              "min-h-10 rounded-xl border px-2 text-body-sm transition-colors",
+              periodStart === option.start && periodEnd === option.end
+                ? "border-primary-500 bg-primary-light font-medium text-primary-dark"
+                : "border-border bg-surface text-ink-700 hover:bg-surface-muted"
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  )}
+</div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <JalaliDatePicker
                   label="تاریخ شروع"

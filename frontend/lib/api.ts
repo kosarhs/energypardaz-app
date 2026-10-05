@@ -355,6 +355,7 @@ export interface PurchaseRates {
   peak: string;
   green: string;
   uninterruptible: string;
+  updated_at: string;
 }
 
 export function getPurchaseRates(accessToken: string): Promise<PurchaseRates> {

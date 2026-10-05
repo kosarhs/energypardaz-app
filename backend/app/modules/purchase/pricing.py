@@ -12,7 +12,7 @@ All money math uses Python's `Decimal` exclusively - never `float` - per
 the project's non-negotiable financial-accuracy rule. Amounts are in
 **Toman**, never Rial.
 """
-
+from datetime import datetime
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -143,7 +143,18 @@ def get_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decima
         _get_rate(RATE_KEYS["green"]),
         _get_rate(RATE_KEYS["uninterruptible"]),
     )
+def get_rates_updated_at(db: Session) -> datetime:
+    """Returns the latest update time among all purchase pricing rows."""
+    rows = db.scalars(
+        select(PricingConfig).where(
+            PricingConfig.key.in_(RATE_KEYS.values())
+        )
+    ).all()
 
+    if len(rows) != len(RATE_KEYS):
+        raise PricingConfigMissingError("One or more pricing_config rows are missing.")
+
+    return max(row.updated_at for row in rows)
 
 def get_credit_rates_from_pricing_config(db: Session) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
     """Reads all current credit rates (in Toman per kWh) from pricing_config."""
