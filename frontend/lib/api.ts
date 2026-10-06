@@ -293,6 +293,23 @@ export async function fetchInvoicePdfBlob(accessToken: string, invoiceId: string
   }
   return response.blob();
 }
+export async function fetchFinalInvoiceExcelBlob(
+  accessToken: string,
+  invoiceId: string
+): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/invoices/${invoiceId}/final-excel`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    throw new ApiError(0, "Network error");
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `Request failed with status ${response.status}`);
+  }
+  return response.blob();
+}
 
 export interface ReferenceInfo {
   customer_name: string | null;

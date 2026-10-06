@@ -14,6 +14,7 @@ import {
   ApiError,
   createProformaInvoice,
   fetchInvoicePdfBlob,
+  fetchFinalInvoiceExcelBlob,
   getInvoices,
   getMe,
   getOrders,
@@ -157,20 +158,27 @@ export default function InvoicesPage() {
     }
   }
 
-  async function handleDownload(invoice: Invoice) {
-    const token = getAccessToken();
-    if (!token) return;
-    setDownloadingId(invoice.id);
-    try {
-      const blob = await fetchInvoicePdfBlob(token, invoice.id);
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
-    } catch {
-      setError("دانلود فاکتور با خطا مواجه شد.");
-    } finally {
-      setDownloadingId(null);
-    }
+async function handleDownload(invoice: Invoice) {
+  const token = getAccessToken();
+  if (!token) return;
+
+  setDownloadingId(invoice.id);
+
+  try {
+    const blob =
+      invoice.type === "final"
+        ? await fetchFinalInvoiceExcelBlob(token, invoice.id)
+        : await fetchInvoicePdfBlob(token, invoice.id);
+
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank");
+    URL.revokeObjectURL(url);
+  } catch {
+    setError("دانلود فاکتور با خطا مواجه شد.");
+  } finally {
+    setDownloadingId(null);
   }
+}
 
   if (loading) {
     return (
@@ -349,7 +357,11 @@ export default function InvoicesPage() {
                         className="gap-1.5"
                       >
                         <Download size={14} />
-                        {downloadingId === invoice.id ? "در حال دانلود..." : "دانلود PDF"}
+                        {downloadingId === invoice.id
+  ? "در حال دانلود..."
+  : invoice.type === "final"
+    ? "دانلود فاکتور رسمی"
+    : "دانلود PDF"}
                       </Button>
                     </td>
                   </tr>
