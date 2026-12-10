@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.modules.invoices.models import Invoice, InvoiceStatus, InvoiceType
@@ -16,6 +16,15 @@ def create_final_invoice_for_order(
     Idempotent: if a final invoice already exists for this order,
     return the existing invoice instead of creating a duplicate.
     """
+    db.execute(
+        update(Invoice)
+        .where(
+            Invoice.order_id == order.id,
+            Invoice.type == InvoiceType.proforma,
+            Invoice.status == InvoiceStatus.open,
+        )
+        .values(status=InvoiceStatus.closed)
+    )
     existing = db.scalar(
         select(Invoice).where(
             Invoice.order_id == order.id,
