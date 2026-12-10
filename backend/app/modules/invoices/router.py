@@ -1,8 +1,9 @@
-﻿"""
+"""
 Invoice endpoints.
 """
 
 import uuid
+from pathlib import Path
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -12,7 +13,6 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.db.session import get_db
-from app.modules.invoices.excel import render_quote_proforma_excel
 from app.modules.invoices.models import Invoice, InvoiceStatus, InvoiceType
 from app.modules.invoices.numbering import generate_unique_invoice_number
 from app.modules.invoices.pdf import render_invoice_pdf, render_quote_proforma_pdf
@@ -23,6 +23,11 @@ from app.modules.invoices.schemas import (
 )
 from app.modules.purchase.models import Order
 from app.modules.users.models import User
+
+from app.modules.invoices.excel import (
+    render_quote_proforma_excel,
+    render_final_invoice_excel,
+)
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -216,7 +221,125 @@ def list_my_invoices(
 
     stmt = stmt.order_by(Invoice.created_at.desc())
     return list(db.scalars(stmt))
+@router.get("/{invoice_id}/final-excel")
+def download_final_invoice_excel(
+    invoice_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    invoice = _get_owned_invoice_or_404(
+        db,
+        invoice_id,
+        current_user.id,
+    )
 
+    if invoice.type != InvoiceType.final:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This invoice is not a final invoice.",
+        )
+
+    if invoice.order_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Final invoice is not linked to an order.",
+        )
+
+    order = db.scalar(
+        select(Order).where(
+            Order.id == invoice.order_id,
+            Order.user_id == current_user.id,
+        )
+    )
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    template_path = (
+        Path(__file__).resolve().parent
+        / "templates"
+        / "final_invoice_template.xlsx"
+    )
+
+    if not template_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Final invoice template is missing.",
+        )
+
+    buyer = {
+        "full_name": current_user.full_name,
+        "company_name": current_user.company_name,
+        "national_id_or_reg": current_user.national_id_or_reg,
+        "landline": current_user.landline,
+        "phone_number": current_user.phone_number,
+        "address": current_user.address,
+    }
+
+    excel_bytes = render_final_invoice_excel(
+        template_path=str(template_path),
+        invoice_number=invoice.number,
+        invoice_date=invoice.created_at.date(),
+        buyer=buyer,
+        snapshot=invoice.snapshot,
+    )
+
+    return Response(
+        content=excel_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="final-invoice-{invoice.number}.xlsx"'
+            )
+        },
+    )
+
+@router.get("/{invoice_id}/proforma-excel")
+def download_proforma_invoice_excel(
+    invoice_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    invoice = _get_owned_invoice_or_404(db, invoice_id, current_user.id)
+
+    if invoice.type != InvoiceType.proforma:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invoice is not a proforma.",
+        )
+
+    snapshot = invoice.snapshot
+    if (
+        not isinstance(snapshot, dict)
+        or not isinstance(snapshot.get("pricing_breakdown"), dict)
+        or snapshot.get("purchase_type") not in ("cash", "credit")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Proforma snapshot is incomplete; Excel cannot be generated.",
+        )
+
+    template_path = Path(__file__).resolve().parent / "proforma_template.xlsx"
+    if not template_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Proforma template is missing.",
+        )
+
+    excel_bytes = render_quote_proforma_excel(str(template_path), snapshot)
+
+    return Response(
+        content=excel_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="proforma-{invoice.number}.xlsx"'
+            )
+        },
+    )
 
 @router.get("/{invoice_id}/pdf")
 def download_invoice_pdf(
@@ -248,4 +371,3 @@ def download_invoice_pdf(
             )
         },
     )
-

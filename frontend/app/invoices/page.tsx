@@ -13,7 +13,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import {
   ApiError,
   createProformaInvoice,
-  fetchInvoicePdfBlob,
+  fetchInvoiceProformaExcelBlob,
   fetchFinalInvoiceExcelBlob,
   getInvoices,
   getMe,
@@ -168,13 +168,23 @@ async function handleDownload(invoice: Invoice) {
     const blob =
       invoice.type === "final"
         ? await fetchFinalInvoiceExcelBlob(token, invoice.id)
-        : await fetchInvoicePdfBlob(token, invoice.id);
+        : await fetchInvoiceProformaExcelBlob(token, invoice.id);
 
     const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
-    URL.revokeObjectURL(url);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download =
+      invoice.type === "final"
+        ? `final-invoice-${invoice.number}.xlsx`
+        : `proforma-${invoice.number}.xlsx`;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    setError("دانلود فاکتور با خطا مواجه شد.");
+    setError("دانلود فاکتور با خطا مواجه شد. ممکن است اطلاعات قالب پیش‌فاکتور موجود نباشد.");
   } finally {
     setDownloadingId(null);
   }

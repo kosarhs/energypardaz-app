@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.modules.purchase.models import Order, OrderStatus
-
+from app.modules.invoices.service import create_final_invoice_for_order
 
 class OrderAlreadyResolvedError(ValueError):
     """Raised when trying to resolve an order that isn't `pending_payment` anymore."""
@@ -20,17 +20,22 @@ class OrderAlreadyResolvedError(ValueError):
 
 def resolve_order_payment(db: Session, order: Order, new_status: OrderStatus) -> Order:
     """
-    Applies a `pending_payment` order's outcome. Only ever called from
-    `pending_payment` - the caller must check first, or catch this, if two
-    resolutions race (e.g. a duplicate/replayed callback) so an order can
-    never be marked paid twice or flip from paid back to failed.
+    Applies a `pending_payment` order's outcome.
+
+    When the order becomes paid, its final invoice is created in
+    the same database transaction.
     """
     if order.status != OrderStatus.pending_payment:
-        raise OrderAlreadyResolvedError(f"Order already resolved (status: {order.status.value}).")
+        raise OrderAlreadyResolvedError(
+            f"Order already resolved (status: {order.status.value})."
+        )
 
     order.status = new_status
+
     if new_status == OrderStatus.paid:
         order.paid_at = datetime.now(timezone.utc)
+        create_final_invoice_for_order(db, order)
+
     db.add(order)
     db.commit()
     db.refresh(order)

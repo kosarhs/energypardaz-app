@@ -1,4 +1,4 @@
-﻿"""
+"""
 Purchase endpoints - spec ط¢آ§7 ("Purchase") and behavior notes in ط¢آ§8
 ("Quick Purchase"), using the real time-of-use pricing engine.
 
@@ -8,7 +8,7 @@ All money is in Toman.
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
-
+from app.modules.invoices.service import create_final_invoice_for_order
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -689,6 +689,12 @@ def mock_confirm_payment(
             new_txn_status,
         )
 
+        if payload.status == OrderStatus.paid:
+            create_final_invoice_for_order(
+            db,
+            order,
+        )
+        db.commit()
     if payload.status == OrderStatus.paid:
         send_notification(
             db,
@@ -832,6 +838,7 @@ def verify_order_payment(
                     PaymentTransactionStatus.success,
                 )
 
+
                 return OrderVerifyPaymentOut(
                     order=order,
                     verified=True,
@@ -851,7 +858,11 @@ def verify_order_payment(
             txn_record,
             PaymentTransactionStatus.success,
         )
-
+        create_final_invoice_for_order(
+            db,
+            order,
+        )
+        db.commit()
         send_notification(
             db,
             user=current_user,
@@ -912,32 +923,3 @@ def verify_order_payment(
         verified=False,
         message=message,
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
