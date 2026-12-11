@@ -739,6 +739,8 @@ def verify_order_payment(
     )
 
     if order.status == OrderStatus.paid:
+        create_final_invoice_for_order(db, order)
+        db.commit()
         return OrderVerifyPaymentOut(
             order=order,
             verified=True,
@@ -837,7 +839,8 @@ def verify_order_payment(
                     txn_record,
                     PaymentTransactionStatus.success,
                 )
-
+                create_final_invoice_for_order(db, order)
+                db.commit()
 
                 return OrderVerifyPaymentOut(
                     order=order,
