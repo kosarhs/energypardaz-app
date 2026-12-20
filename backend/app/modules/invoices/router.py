@@ -3,6 +3,8 @@ Invoice endpoints.
 """
 
 import uuid
+import subprocess
+import tempfile
 from pathlib import Path
 from datetime import date, timedelta
 
@@ -30,6 +32,46 @@ from app.modules.invoices.excel import (
 )
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
+
+def _convert_excel_to_pdf(excel_bytes: bytes) -> bytes:
+    with tempfile.TemporaryDirectory(prefix="invoice-pdf-") as temp_dir:
+        temp_path = Path(temp_dir)
+        source_path = temp_path / "invoice.xlsx"
+        source_path.write_bytes(excel_bytes)
+
+        profile_path = (temp_path / "lo-profile").as_uri()
+
+        try:
+            result = subprocess.run(
+                [
+                    "soffice",
+                    f"-env:UserInstallation={profile_path}",
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    temp_dir,
+                    str(source_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise HTTPException(
+                status_code=500,
+                detail="Invoice PDF conversion failed.",
+            )
+
+        pdf_path = temp_path / "invoice.pdf"
+
+        if result.returncode != 0 or not pdf_path.exists():
+            raise HTTPException(
+                status_code=500,
+                detail="Invoice PDF conversion failed.",
+            )
+
+        return pdf_path.read_bytes()
 
 
 def _get_owned_invoice_or_404(
@@ -191,19 +233,17 @@ def download_quote_proforma_excel(
         "app/modules/invoices/proforma_template.xlsx",
         snapshot,
     )
+    pdf_bytes = _convert_excel_to_pdf(excel_bytes)
 
     return Response(
-        content=excel_bytes,
-        media_type=(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        ),
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={
             "Content-Disposition": (
-                f"attachment; filename=proforma-{number}.xlsx"
+                f"attachment; filename=proforma-{number}.pdf"
             )
         },
     )
-
 
 @router.get("", response_model=list[InvoiceOut])
 def list_my_invoices(
@@ -287,12 +327,14 @@ def download_final_invoice_excel(
         snapshot=invoice.snapshot,
     )
 
+    pdf_bytes = _convert_excel_to_pdf(excel_bytes)
+
     return Response(
-        content=excel_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="final-invoice-{invoice.number}.xlsx"'
+                f'attachment; filename="final-invoice-{invoice.number}.pdf"'
             )
         },
     )
@@ -331,12 +373,14 @@ def download_proforma_invoice_excel(
 
     excel_bytes = render_quote_proforma_excel(str(template_path), snapshot)
 
+    pdf_bytes = _convert_excel_to_pdf(excel_bytes)
+
     return Response(
-        content=excel_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="proforma-{invoice.number}.xlsx"'
+                f'attachment; filename="proforma-{invoice.number}.pdf"'
             )
         },
     )

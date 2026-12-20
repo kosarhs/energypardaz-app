@@ -169,8 +169,8 @@ export default function DashboardPage() {
       link.href = url;
       link.download =
         invoice.type === "final"
-          ? `final-invoice-${invoice.number}.xlsx`
-          : `proforma-${invoice.number}.xlsx`;
+          ? `final-invoice-${invoice.number}.pdf`
+          : `proforma-${invoice.number}.pdf`;
 
       document.body.appendChild(link);
       link.click();
