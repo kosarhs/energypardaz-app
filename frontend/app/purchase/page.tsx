@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -175,6 +175,9 @@ export default function PurchasePage() {
   const [error, setError] = useState<string | null>(null);
 
   const [selectedBillId, setSelectedBillId] = useState("");
+const hasSelectedBill = bills.some(
+  (bill) => String(bill.id) === selectedBillId
+);
   const [offPeak, setOffPeak] = useState("");
   const [midPeak, setMidPeak] = useState("");
   const [peak, setPeak] = useState("");
@@ -548,7 +551,7 @@ const [purchaseRates, setPurchaseRates] = useState<{
                 <label className="text-body-sm font-medium text-ink-700">شناسه قبض (اختیاری)</label>
                 <select
                   value={selectedBillId}
-                  onChange={(e) => setSelectedBillId(e.target.value)}
+                  onChange={(e) => { setSelectedBillId(e.target.value); clearQuote(); }}
                   className="h-11 rounded-xl border border-border bg-surface px-4 text-body text-ink-900 outline-none transition-colors duration-150 focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
                 >
                   <option value="">خرید برق (خرید برق)</option>
@@ -566,28 +569,28 @@ const [purchaseRates, setPurchaseRates] = useState<{
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-               <Input label="کم‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} onChange={(e) => {
+               <Input label="کم‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={offPeak} disabled={!hasSelectedBill} onChange={(e) => {
   setOffPeak(e.target.value);
   clearQuote();
 }} />
 
-<Input label="میان‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} onChange={(e) => {
+<Input label="میان‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={midPeak} disabled={!hasSelectedBill} onChange={(e) => {
   setMidPeak(e.target.value);
   clearQuote();
 }} />
 
-<Input label="اوج‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} onChange={(e) => {
+<Input label="اوج‌باری (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={peak} disabled={!hasSelectedBill} onChange={(e) => {
   setPeak(e.target.value);
   clearQuote();
 }} />
-               <Input label="برق سبز (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
+               <Input label="برق سبز (kWh)" type="number" min={0} step="0.001" inputMode="decimal" value={green} disabled={!hasSelectedBill} onChange={(e) => { setGreen(e.target.value); clearQuote(); }} />
                <Input
   label="برق قطع‌نشو (kWh)"
   type="number"
   min={0}
   step="0.001"
   inputMode="decimal"
-  value={uninterruptible}
+  value={uninterruptible} disabled={!hasSelectedBill}
   onChange={(e) => {
     const value = e.target.value;
     setUninterruptible(value);
@@ -715,7 +718,7 @@ const [purchaseRates, setPurchaseRates] = useState<{
 
               {quoteError && <p className="text-body-sm text-danger">{quoteError}</p>}
 
-              <Button type="submit" variant="outline" disabled={quoteLoading} className="gap-2">
+              <Button type="submit" variant="outline" disabled={!hasSelectedBill || quoteLoading} className="gap-2">
                 <Zap size={16} />
                 {quoteLoading ? "در حال دریافت قیمت..." : "دریافت قیمت"}
               </Button>
@@ -884,28 +887,3 @@ function BreakdownRow({ label, item }: { label: string; item: { kwh: number; rat
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
