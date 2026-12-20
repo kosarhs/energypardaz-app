@@ -15,7 +15,8 @@ import {
   type ConsumptionHistoryPoint,
   type CreditAccount,
   type DashboardSummary,
-  fetchInvoicePdfBlob,
+  fetchFinalInvoiceExcelBlob,
+  fetchInvoiceProformaExcelBlob,
   getConsumptionHistory,
   getCreditAccount,
   getDashboardSummary,
@@ -154,18 +155,34 @@ export default function DashboardPage() {
   async function handleDownloadInvoice(invoice: Invoice) {
     const token = getAccessToken();
     if (!token) return;
+
     setDownloadingInvoiceId(invoice.id);
+
     try {
-      const blob = await fetchInvoicePdfBlob(token, invoice.id);
+      const blob =
+        invoice.type === "final"
+          ? await fetchFinalInvoiceExcelBlob(token, invoice.id)
+          : await fetchInvoiceProformaExcelBlob(token, invoice.id);
+
       const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
+      const link = document.createElement("a");
+      link.href = url;
+      link.download =
+        invoice.type === "final"
+          ? `final-invoice-${invoice.number}.xlsx`
+          : `proforma-${invoice.number}.xlsx`;
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setError("دانلود فاکتور با خطا مواجه شد.");
     } finally {
       setDownloadingInvoiceId(null);
     }
   }
-
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center">
@@ -380,7 +397,7 @@ export default function DashboardPage() {
                   disabled={downloadingInvoiceId === mostRecentInvoice.id}
                   onClick={() => handleDownloadInvoice(mostRecentInvoice)}
                 >
-                  {downloadingInvoiceId === mostRecentInvoice.id ? "در حال دانلود..." : "دانلود PDF"}
+                  {downloadingInvoiceId === mostRecentInvoice.id ? "در حال دانلود..." : "دانلود فاکتور"}
                 </Button>
               </>
             ) : (
