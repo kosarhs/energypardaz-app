@@ -751,7 +751,7 @@ const [purchaseRates, setPurchaseRates] = useState<{
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-body font-semibold text-ink-900">
-                    {type === "cash" ? "خرید برق" : "تلاش مجدد"}
+                    {type === "cash" ? "خرید برق" : "خرید اعتباری"}
                   </span>
                   {type === "credit" && (
                     <span className="text-caption text-ink-500">نیازمند درخواست </span>
@@ -881,8 +881,7 @@ function BreakdownRow({ label, item }: { label: string; item: { kwh: number; rat
     <div className="flex items-center justify-between text-body-sm">
       <span className="flex items-center gap-2 text-ink-700">
         <Receipt size={14} className="text-primary" />
-        {label} ({formatNumber(item.kwh)} kWh أ— {formatNumber(item.rate)} تومان)
-      </span>
+        {label} (×{formatNumber(item.rate)} تومان)      </span>
       <span className="font-medium text-ink-900">{formatToman(item.subtotal)}</span>
     </div>
   );
